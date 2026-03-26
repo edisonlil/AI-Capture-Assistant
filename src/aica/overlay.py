@@ -47,6 +47,10 @@ class OverlayWindow(QWidget):
 
     def show_overlay(self) -> None:
         """截取当前屏幕快照，铺满所有显示器，显示遮罩。"""
+        # 先重置窗口状态，避免 showFullScreen 的状态残留
+        self.hide()
+        self.setWindowState(Qt.WindowState.WindowNoState)
+        
         self._bg_pixmap = self._capture_screen()
         self._start = None
         self._end = None
@@ -68,6 +72,7 @@ class OverlayWindow(QWidget):
         self._end = None
         self._dragging = False
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
+        self.setWindowState(Qt.WindowState.WindowNoState)  # 退出全屏状态
         self.hide()
 
     # ------------------------------------------------------------------
