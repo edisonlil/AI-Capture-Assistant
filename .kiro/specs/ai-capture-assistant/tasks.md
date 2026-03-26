@@ -98,29 +98,29 @@
     - `set_loading(False)` 时恢复按钮文字和可点击状态
     - _Requirements: 3.3, 3.4, 3.5, 4.1_
 
-- [ ] 6. 全局热键管理（HotkeyManager）
+- [x] 6. 全局热键管理（HotkeyManager）
   - 在 `src/aica/hotkey.py` 中实现 `HotkeyManager`
   - 使用 `pynput.keyboard.GlobalHotKeys` 在独立线程监听 `<alt>+a`
   - 通过 `QMetaObject.invokeMethod` 安全地跨线程触发 Qt 信号 `hotkey_triggered`
   - _Requirements: 1.1, 1.3_
 
-- [ ] 7. AI 异步工作线程（AIWorker）
-  - [ ] 7.1 实现 `AIWorker(QThread)` 核心逻辑
+- [x] 7. AI 异步工作线程（AIWorker）
+  - [x] 7.1 实现 `AIWorker(QThread)` 核心逻辑
     - 在 `src/aica/worker.py` 中实现
     - `run()` 中：裁剪 QPixmap → Pillow 转 bytes → 压缩检查 → Base64 编码 → 调用 API → 解析响应
     - 使用 `requests.post` 调用 SiliconFlow API，携带 `SYSTEM_PROMPT` 和 `USER_PROMPT`（含 base64 图像）
     - 超时设为 30 秒
     - _Requirements: 4.2, 4.3, 4.4_
 
-  - [ ] 7.2 实现 API 错误处理与信号发射
+  - [x] 7.2 实现 API 错误处理与信号发射
     - `requests.Timeout` → 发射 `error("请求超时，请检查网络后重试")`
     - HTTP 非 200 → 发射 `error(f"API 错误: HTTP {status_code}")`
     - JSON 解析失败 → 发射 `parse_error(raw_text)`（原始文本）
     - 成功 → 发射 `finished(structured_result)`
     - _Requirements: 5.1, 5.2, 5.3, 5.5_
 
-- [ ] 8. 主程序集成与信号连接
-  - [ ] 8.1 在 `main.py` 中连接所有组件
+- [x] 8. 主程序集成与信号连接
+  - [x] 8.1 在 `main.py` 中连接所有组件
     - 初始化 `QApplication`、`HotkeyManager`、`OverlayWindow`、`FloatingToolbar`、`ConfigManager`
     - 连接信号：`hotkey_triggered` → `overlay.show_overlay()`
     - 连接信号：`overlay.selection_complete` → `toolbar.show_at(rect)`
@@ -129,14 +129,14 @@
     - 连接信号：`toolbar.cancel_clicked` → `overlay.hide_overlay()`
     - _Requirements: 1.1, 3.1, 3.3, 3.4, 4.1_
 
-  - [ ] 8.2 实现 AI 结果处理与剪贴板写入
+  - [x] 8.2 实现 AI 结果处理与剪贴板写入
     - `AIWorker.finished` → `pyperclip.copy(tab_row)` → 弹出 Windows 通知"已生成表格行，可直接粘贴"
     - `AIWorker.error` → 显示错误对话框 → 恢复 Toolbar 按钮状态
     - `AIWorker.parse_error` → `pyperclip.copy(raw_text)` → 提示"AI 返回格式异常，已将原始内容写入剪贴板"
     - Windows 通知使用 `ctypes` 或 `win10toast` 实现
     - _Requirements: 4.6, 4.7, 4.8, 5.1, 5.2, 5.3_
 
-  - [ ] 8.3 实现全局异常捕获
+  - [x] 8.3 实现全局异常捕获
     - 设置 `sys.excepthook` 捕获未处理异常，记录到 `~/.aica/error.log`，显示通用错误对话框
     - _Requirements: 5.5_
 
