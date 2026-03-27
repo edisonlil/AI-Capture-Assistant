@@ -45,6 +45,10 @@ class OverlayWindow(QWidget):
     # 公开接口
     # ------------------------------------------------------------------
 
+    def get_background_pixmap(self) -> QPixmap | None:
+        """返回当前的背景截图。"""
+        return self._bg_pixmap
+
     def show_overlay(self) -> None:
         """截取当前屏幕快照，铺满所有显示器，显示遮罩。"""
         # 先重置窗口状态，避免 showFullScreen 的状态残留
@@ -150,6 +154,7 @@ class OverlayWindow(QWidget):
 
             rect = self._current_rect()
             if rect:
+                # 发射相对于 overlay 窗口的坐标（与背景图片坐标一致）
                 self.selection_complete.emit(rect)
             # 若选区过小，忽略本次操作（Requirements 2.3）
 

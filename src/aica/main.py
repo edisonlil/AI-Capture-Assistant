@@ -86,10 +86,25 @@ def main() -> None:
             QMessageBox.warning(None, "配置错误", "请先在 ~/.aica/config.json 中配置 api_key")
             return
         
-        # 裁剪选区图像
-        screen = QApplication.primaryScreen()
-        full_pixmap = screen.grabWindow(0)
-        cropped = full_pixmap.copy(current_selection)
+        # 使用 overlay 的背景图片直接裁剪（坐标已经对齐）
+        bg_pixmap = overlay.get_background_pixmap()
+        if bg_pixmap is None:
+            QMessageBox.warning(None, "错误", "无法获取截图")
+            return
+        
+        # 检查是否需要 DPI 缩放
+        dpr = bg_pixmap.devicePixelRatio()
+        if dpr != 1.0:
+            # 需要根据 DPI 比例调整坐标
+            scaled_rect = QRect(
+                int(current_selection.x() * dpr),
+                int(current_selection.y() * dpr),
+                int(current_selection.width() * dpr),
+                int(current_selection.height() * dpr)
+            )
+            cropped = bg_pixmap.copy(scaled_rect)
+        else:
+            cropped = bg_pixmap.copy(current_selection)
         
         # 启动 worker
         toolbar.set_loading(True)
@@ -106,22 +121,55 @@ def main() -> None:
         current_worker.start()
 
     def _on_save() -> None:
-        """保存：将选区图像复制到剪贴板。"""
+        """保存：将选区图像保存为 PNG 文件。"""
         print(f"[DEBUG] _on_save called, current_selection={current_selection}")
         if current_selection is None:
             return
         
-        screen = QApplication.primaryScreen()
-        full_pixmap = screen.grabWindow(0)
-        cropped = full_pixmap.copy(current_selection)
+        # 使用 overlay 的背景图片直接裁剪（坐标已经对齐）
+        bg_pixmap = overlay.get_background_pixmap()
+        if bg_pixmap is None:
+            QMessageBox.warning(None, "错误", "无法获取截图")
+            return
         
-        # 复制到剪贴板
-        QApplication.clipboard().setPixmap(cropped)
-        QMessageBox.information(None, "已复制", "截图已复制到剪贴板")
+        print(f"[DEBUG] bg_pixmap size: {bg_pixmap.width()}x{bg_pixmap.height()}")
+        print(f"[DEBUG] current_selection: {current_selection}")
+        print(f"[DEBUG] devicePixelRatio: {bg_pixmap.devicePixelRatio()}")
         
-        # 关闭 overlay 和 toolbar
+        # 检查是否需要 DPI 缩放
+        dpr = bg_pixmap.devicePixelRatio()
+        if dpr != 1.0:
+            # 需要根据 DPI 比例调整坐标
+            scaled_rect = QRect(
+                int(current_selection.x() * dpr),
+                int(current_selection.y() * dpr),
+                int(current_selection.width() * dpr),
+                int(current_selection.height() * dpr)
+            )
+            print(f"[DEBUG] scaled_rect: {scaled_rect}")
+            cropped = bg_pixmap.copy(scaled_rect)
+        else:
+            cropped = bg_pixmap.copy(current_selection)
+        
+        # 先隐藏 overlay 和 toolbar，避免它们出现在后续对话框上
         overlay.hide_overlay()
         toolbar.hide()
+        
+        # 打开文件保存对话框
+        default_filename = f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        file_path, _ = QFileDialog.getSaveFileName(
+            None,
+            "保存截图",
+            default_filename,
+            "PNG 图片 (*.png);;所有文件 (*.*)"
+        )
+        
+        if file_path:
+            try:
+                cropped.save(file_path, "PNG")
+                QMessageBox.information(None, "保存成功", f"截图已保存至：\n{file_path}")
+            except Exception as e:
+                QMessageBox.critical(None, "保存失败", f"保存截图时出错：\n{e}")
 
     def _on_cancel() -> None:
         """取消：关闭 overlay 和 toolbar。"""
