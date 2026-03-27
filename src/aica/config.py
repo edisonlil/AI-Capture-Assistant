@@ -6,8 +6,8 @@ from dataclasses import asdict, dataclass, field
 
 @dataclass
 class AppConfig:
-    api_key: str = ""
-    model: str = "Qwen/Qwen2-VL-7B-Instruct"
+    api_key: str = "sk-qltwjyvaobhlwlbdewepmhvfdpmaueaxpfodcvppzvtsfozv"
+    model: str = "Qwen/Qwen2.5-VL-72B-Instruct"
     api_base_url: str = "https://api.siliconflow.cn/v1/chat/completions"
     timeout_seconds: int = 30
     max_image_bytes: int = 4 * 1024 * 1024  # 4MB
