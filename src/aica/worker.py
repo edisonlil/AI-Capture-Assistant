@@ -1,9 +1,8 @@
 """AIWorker：异步 AI 调用线程"""
 import base64
-from io import BytesIO
 
 import requests
-from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtCore import QBuffer, QByteArray, QThread, pyqtSignal
 from PyQt6.QtGui import QPixmap
 
 from .image_utils import compress_if_needed
@@ -71,9 +70,12 @@ class AIWorker(QThread):
 
     def _pixmap_to_bytes(self, pixmap: QPixmap) -> bytes:
         """将 QPixmap 转为 PNG 格式的字节流。"""
-        buf = BytesIO()
+        byte_array = QByteArray()
+        buf = QBuffer(byte_array)
+        buf.open(QBuffer.OpenModeFlag.WriteOnly)
         pixmap.save(buf, "PNG")
-        return buf.getvalue()
+        buf.close()
+        return bytes(byte_array)
 
     def _call_api(self, b64_image: str) -> str:
         """调用 SiliconFlow API，返回原始响应文本。"""
