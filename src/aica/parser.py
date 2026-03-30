@@ -16,7 +16,7 @@ MAX_TASK_DESC_LEN = 100
 
 class ResultParser:
     @staticmethod
-    def parse(text: str) -> StructuredResult:
+    def parse(text: str) -> str:
         """
         解析 AI 返回文本，支持：
         - 标准 JSON
@@ -32,32 +32,7 @@ class ResultParser:
 
         try:
             data = json.loads(raw)
+            return str(data)
         except json.JSONDecodeError:
             # 降级：将原始文本作为任务描述
-            return StructuredResult(
-                task_desc=text[:MAX_TASK_DESC_LEN],
-                platform="其他",
-                group_name="未知",
-                ticket_type=DEFAULT_TICKET_TYPE,
-                environment=DEFAULT_ENVIRONMENT,
-            )
-
-        task_desc = str(data.get("task_desc", ""))[:MAX_TASK_DESC_LEN]
-        platform = str(data.get("platform", "其他"))
-        group_name = str(data.get("group_name", "未知"))
-
-        ticket_type = str(data.get("ticket_type", DEFAULT_TICKET_TYPE))
-        if ticket_type not in TICKET_TYPES:
-            ticket_type = DEFAULT_TICKET_TYPE
-
-        environment = str(data.get("environment", DEFAULT_ENVIRONMENT))
-        if environment not in ENVIRONMENTS:
-            environment = DEFAULT_ENVIRONMENT
-
-        return StructuredResult(
-            task_desc=task_desc,
-            platform=platform,
-            group_name=group_name,
-            ticket_type=ticket_type,
-            environment=environment,
-        )
+            return raw

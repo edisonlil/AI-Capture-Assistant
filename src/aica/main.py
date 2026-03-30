@@ -164,10 +164,9 @@ def main() -> None:
     def _on_ai_finished(result) -> None:
         """AI 成功：写入剪贴板并通知。"""
         import pyperclip
-        tab_row = result.to_tab_row()
-        pyperclip.copy(tab_row)
+        pyperclip.copy(result)
         toolbar.set_loading(False)
-        QMessageBox.information(None, "完成", "已生成表格行，可直接粘贴")
+        QMessageBox.information(None, "完成", result)
         overlay.hide_overlay()
         toolbar.hide()
 
