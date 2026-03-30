@@ -14,6 +14,9 @@ from aica.overlay import OverlayWindow
 from aica.toolbar import FloatingToolbar
 from aica.worker import AIWorker
 from aica.prompts import PromptManager
+from aica.result_dialog import ResultDialog
+from aica.feedback_panel import FeedbackPanel
+from aica.feedback import FeedbackData
 
 
 def _setup_exception_handler() -> None:
@@ -87,6 +90,10 @@ def main() -> None:
         if current_selection is None:
             return
         
+        # 先隐藏 overlay 和 toolbar，避免弹窗被遮挡
+        overlay.hide_overlay()
+        toolbar.hide()
+        
         config = config_mgr.load()
         if not config.api_key:
             QMessageBox.warning(None, "配置错误", "请先在 ~/.aica/config.json 中配置 api_key")
@@ -112,7 +119,7 @@ def main() -> None:
         else:
             cropped = bg_pixmap.copy(current_selection)
         
-        # 启动 worker，传递 prompt_mgr
+        # 启动 worker，传递 prompt_mgr 和 scenario
         toolbar.set_loading(True)
         current_worker = AIWorker(
             cropped,
@@ -121,47 +128,12 @@ def main() -> None:
             config.api_base_url,
             config.timeout_seconds,
             prompt_manager=prompt_mgr,
+            scenario=toolbar.get_current_scenario()
         )
         current_worker.finished.connect(_on_ai_finished)
         current_worker.error.connect(_on_ai_error)
         current_worker.parse_error.connect(_on_ai_parse_error)
         current_worker.start()
-
-    def _on_save() -> None:
-        """保存：将选区图像复制到剪贴板。"""
-        print(f"[DEBUG] _on_save called, current_selection={current_selection}")
-        if current_selection is None:
-            return
-        
-        # 使用 overlay 的背景图片直接裁剪（坐标已经对齐）
-        bg_pixmap = overlay.get_background_pixmap()
-        if bg_pixmap is None:
-            QMessageBox.warning(None, "错误", "无法获取截图")
-            return
-        
-        # 检查是否需要 DPI 缩放
-        dpr = bg_pixmap.devicePixelRatio()
-        if dpr != 1.0:
-            # 需要根据 DPI 比例调整坐标
-            scaled_rect = QRect(
-                int(current_selection.x() * dpr),
-                int(current_selection.y() * dpr),
-                int(current_selection.width() * dpr),
-                int(current_selection.height() * dpr)
-            )
-            cropped = bg_pixmap.copy(scaled_rect)
-        else:
-            cropped = bg_pixmap.copy(current_selection)
-        
-        # 复制到剪贴板
-        QApplication.clipboard().setPixmap(cropped)
-        
-        # 先隐藏 overlay 和 toolbar
-        overlay.hide_overlay()
-        toolbar.hide()
-        
-        # 显示简短提示
-        QMessageBox.information(None, "已复制", "截图已复制到剪贴板")
 
     def _on_cancel() -> None:
         """取消：关闭 overlay 和 toolbar。"""
@@ -169,13 +141,52 @@ def main() -> None:
         toolbar.hide()
 
     def _on_ai_finished(result) -> None:
-        """AI 成功：写入剪贴板并通知。"""
+        """AI 成功：打开结果对话框，由用户决定保存或反馈。"""
         import pyperclip
-        pyperclip.copy(result)
+        
         toolbar.set_loading(False)
-        QMessageBox.information(None, "完成", result)
-        overlay.hide_overlay()
-        toolbar.hide()
+        
+        # 创建结果对话框
+        def on_save_result(result_str):
+            """用户点击保存"""
+            pyperclip.copy(result_str)
+            QMessageBox.information(None, "完成", "结果已复制到剪贴板")
+            overlay.hide_overlay()
+            toolbar.hide()
+        
+        def on_feedback(result_str, feedback_data):
+            """用户点击不保存，打开反馈面板"""
+            result_dialog.close()
+            
+            # 更新反馈数据的修改内容
+            feedback_data.correction = {"raw": result_str}
+            
+            def on_save_feedback(fb_data):
+                """反馈已保存"""
+                QMessageBox.information(None, "感谢反馈", "您的反馈已保存，将帮助我们改进识别准确率")
+                overlay.hide_overlay()
+                toolbar.hide()
+            
+            feedback_panel = FeedbackPanel(
+                result_str,
+                feedback_data,
+                toolbar.get_current_scenario(),
+                config.model,
+                save_callback=on_save_feedback,
+                parent=None
+            )
+            feedback_panel.exec()
+        
+        config = config_mgr.load()
+        result_dialog = ResultDialog(
+            result,
+            toolbar.get_current_scenario(),
+            config.model,
+            feedback_callback=on_feedback,
+            save_callback=on_save_result,
+            parent=None
+        )
+        result_dialog.exec()
 
     def _on_ai_error(msg: str) -> None:
         """AI 错误：显示错误对话框。"""
@@ -200,7 +211,6 @@ def main() -> None:
     hotkey_mgr.hotkey_triggered.connect(_on_hotkey)
     overlay.selection_complete.connect(_on_selection_complete)
     toolbar.summarize_clicked.connect(_on_summarize)
-    toolbar.save_clicked.connect(_on_save)
     toolbar.cancel_clicked.connect(_on_cancel)
     toolbar.scenario_changed.connect(_on_scenario_changed)
 

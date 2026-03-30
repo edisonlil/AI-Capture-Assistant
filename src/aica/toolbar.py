@@ -5,7 +5,6 @@ from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget, QComboBox, QLabel
 
 class FloatingToolbar(QWidget):
     summarize_clicked = pyqtSignal()
-    save_clicked = pyqtSignal()
     cancel_clicked = pyqtSignal()
     scenario_changed = pyqtSignal(str)  # 场景改变信号
 
@@ -40,7 +39,6 @@ class FloatingToolbar(QWidget):
         layout.setSpacing(6)
 
         self._btn_summarize = QPushButton("智能总结")
-        self._btn_save = QPushButton("保存")
         
         # 场景选择下拉框
         layout.addWidget(QLabel("场景:"))
@@ -52,13 +50,12 @@ class FloatingToolbar(QWidget):
         
         self._btn_cancel = QPushButton("取消")
 
-        for btn in (self._btn_summarize, self._btn_save, self._btn_cancel):
+        for btn in (self._btn_summarize, self._btn_cancel):
             btn.setFixedHeight(28)
             btn.setMinimumWidth(64)
             layout.addWidget(btn)
 
         self._btn_summarize.clicked.connect(self.summarize_clicked)
-        self._btn_save.clicked.connect(self.save_clicked)
         self._btn_cancel.clicked.connect(self.cancel_clicked)
 
     def _apply_style(self):

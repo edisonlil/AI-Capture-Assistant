@@ -9,15 +9,22 @@ from .image_utils import compress_if_needed
 from .models import StructuredResult
 from .parser import ResultParser
 from .prompts import PromptManager
+from .result_dialog import ResultDialog
+from .feedback_panel import FeedbackPanel
+from .feedback import FeedbackCollector
 
 
 class AIWorker(QThread):
     finished = pyqtSignal(object)   # StructuredResult
     error = pyqtSignal(str)
     parse_error = pyqtSignal(str)   # 原始文本
+    show_result = pyqtSignal(object, str, str)  # result, scenario, model
 
     def __init__(self, image: QPixmap, api_key: str, model: str,
-                 api_url: str, timeout: int = 30, prompt_manager: PromptManager = None, parent=None):
+                 api_url: str, timeout: int = 30, 
+                 prompt_manager: PromptManager = None,
+                 scenario: str = "工单提取",
+                 parent=None):
         super().__init__(parent)
         self._image = image
         self._api_key = api_key
@@ -25,9 +32,11 @@ class AIWorker(QThread):
         self._api_url = api_url
         self._timeout = timeout
         self._prompt_manager = prompt_manager or PromptManager()
+        self._scenario = scenario
+        self._collector = FeedbackCollector()
 
     def run(self) -> None:
-        """执行 API 调用：QPixmap → bytes → 压缩 → Base64 → API → 解析。"""
+        """执行 API 调用：QPixmap → bytes → 压缩 → Base64 → API → 解析 → 打开结果窗口。"""
         try:
             # 1. QPixmap → bytes
             img_bytes = self._pixmap_to_bytes(self._image)
@@ -44,6 +53,8 @@ class AIWorker(QThread):
             # 5. 解析响应
             try:
                 result = ResultParser.parse(raw_text)
+                # 6. 发送 show_result 信号，让 main window 打开结果对话框
+                self.show_result.emit(result, self._scenario, self._model)
                 self.finished.emit(result)
             except (ValueError, KeyError, TypeError):
                 # JSON 解析失败，发射原始文本
