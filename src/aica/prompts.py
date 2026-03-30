@@ -19,25 +19,7 @@ class PromptsConfig:
     scenarios: Dict[str, PromptTemplate] = field(default_factory=dict)
 
     def __post_init__(self):
-        """初始化默认场景"""
-        if not self.scenarios:
-            self.scenarios = {
-                "工单提取": PromptTemplate(
-                    system="你是一位资深运维集成专家，擅长从截图中提取工单信息。",
-                    user="""请分析截图中的文字和 UI 界面，提取以下 5 个字段，严格按照 JSON 格式返回：
-
-{
-  "task_desc": "任务描述（100字以内）",
-  "platform": "协作平台（微信/钉钉/飞书/其他）",
-  "group_name": "协作群聊名称",
-  "ticket_type": "工单类型（业务/技术/排查/培训 之一）",
-  "environment": "客户环境（未知/生产/测试 之一）"
-}
-
-只返回 JSON，不要有其他文字。"""
-                )
-            }
-
+        pass
 
 class PromptManager:
     """提示词管理器"""
