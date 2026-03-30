@@ -13,6 +13,7 @@ from aica.hotkey import HotkeyManager
 from aica.overlay import OverlayWindow
 from aica.toolbar import FloatingToolbar
 from aica.worker import AIWorker
+from aica.prompts import PromptManager
 
 
 def _setup_exception_handler() -> None:
@@ -51,9 +52,14 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)
 
     config_mgr = ConfigManager()
+    prompt_mgr = PromptManager()
     hotkey_mgr = HotkeyManager()
     overlay = OverlayWindow()
     toolbar = FloatingToolbar()
+    
+    # 初始化工具栏的场景列表
+    toolbar.set_scenarios(prompt_mgr.list_scenarios())
+    toolbar.set_current_scenario(prompt_mgr.get_current_scenario_name())
 
     # 保存当前选区和截图，供后续操作使用
     current_selection: QRect | None = None
@@ -106,7 +112,7 @@ def main() -> None:
         else:
             cropped = bg_pixmap.copy(current_selection)
         
-        # 启动 worker
+        # 启动 worker，传递 prompt_mgr
         toolbar.set_loading(True)
         current_worker = AIWorker(
             cropped,
@@ -114,6 +120,7 @@ def main() -> None:
             config.model,
             config.api_base_url,
             config.timeout_seconds,
+            prompt_manager=prompt_mgr,
         )
         current_worker.finished.connect(_on_ai_finished)
         current_worker.error.connect(_on_ai_error)
@@ -184,12 +191,18 @@ def main() -> None:
         overlay.hide_overlay()
         toolbar.hide()
 
+    def _on_scenario_changed(scenario_name: str) -> None:
+        """场景下拉框改变时处理"""
+        if prompt_mgr.set_current_scenario(scenario_name):
+            toolbar.set_current_scenario(scenario_name)
+
     # 信号连接
     hotkey_mgr.hotkey_triggered.connect(_on_hotkey)
     overlay.selection_complete.connect(_on_selection_complete)
     toolbar.summarize_clicked.connect(_on_summarize)
     toolbar.save_clicked.connect(_on_save)
     toolbar.cancel_clicked.connect(_on_cancel)
+    toolbar.scenario_changed.connect(_on_scenario_changed)
 
     hotkey_mgr.start()
     sys.exit(app.exec())

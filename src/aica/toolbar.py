@@ -1,12 +1,13 @@
 """FloatingToolbar：浮动工具栏"""
 from PyQt6.QtCore import QRect, Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget, QComboBox, QLabel
 
 
 class FloatingToolbar(QWidget):
     summarize_clicked = pyqtSignal()
     save_clicked = pyqtSignal()
     cancel_clicked = pyqtSignal()
+    scenario_changed = pyqtSignal(str)  # 场景改变信号
 
     _LOADING_FRAMES = ["智能总结 ◐", "智能总结 ◓", "智能总结 ◑", "智能总结 ◒"]
 
@@ -17,6 +18,7 @@ class FloatingToolbar(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(150)
         self._timer.timeout.connect(self._tick_loading)
+        self._updating_combo = False  # 防止重复触发信号
 
         self._setup_ui()
         self._apply_style()
@@ -39,6 +41,15 @@ class FloatingToolbar(QWidget):
 
         self._btn_summarize = QPushButton("智能总结")
         self._btn_save = QPushButton("保存")
+        
+        # 场景选择下拉框
+        layout.addWidget(QLabel("场景:"))
+        self._scenario_combo = QComboBox()
+        self._scenario_combo.currentTextChanged.connect(self._on_scenario_changed)
+        self._scenario_combo.setMinimumWidth(100)
+        self._scenario_combo.setMaximumWidth(150)
+        layout.addWidget(self._scenario_combo)
+        
         self._btn_cancel = QPushButton("取消")
 
         for btn in (self._btn_summarize, self._btn_save, self._btn_cancel):
@@ -74,6 +85,26 @@ class FloatingToolbar(QWidget):
                 color: #777777;
                 background-color: #3c3f41;
             }
+            QLabel {
+                color: #ffffff;
+                font-size: 12px;
+            }
+            QComboBox {
+                background-color: #3c3f41;
+                color: #ffffff;
+                border: 1px solid #555555;
+                border-radius: 4px;
+                padding: 2px 5px;
+                font-size: 12px;
+            }
+            QComboBox::drop-down {
+                border: none;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #3c3f41;
+                color: #ffffff;
+                selection-background-color: #2d5a8e;
+            }
         """)
 
     # ------------------------------------------------------------------
@@ -96,6 +127,29 @@ class FloatingToolbar(QWidget):
         self.show()
         self.raise_()
 
+    def set_scenarios(self, scenarios: dict) -> None:
+        """设置场景列表
+        
+        Args:
+            scenarios: {'场景名称': ...} 字典
+        """
+        self._updating_combo = True
+        self._scenario_combo.clear()
+        self._scenario_combo.addItems(scenarios.keys())
+        self._updating_combo = False
+
+    def set_current_scenario(self, scenario_name: str) -> None:
+        """设置当前选中的场景"""
+        self._updating_combo = True
+        index = self._scenario_combo.findText(scenario_name)
+        if index >= 0:
+            self._scenario_combo.setCurrentIndex(index)
+        self._updating_combo = False
+
+    def get_current_scenario(self) -> str:
+        """获取当前选中的场景"""
+        return self._scenario_combo.currentText()
+
     def set_loading(self, loading: bool) -> None:
         """切换 Loading 状态：禁用/启用智能总结按钮并播放旋转动画。"""
         self._loading = loading
@@ -108,6 +162,15 @@ class FloatingToolbar(QWidget):
             self._timer.stop()
             self._btn_summarize.setEnabled(True)
             self._btn_summarize.setText("智能总结")
+
+    # ------------------------------------------------------------------
+    # Slots
+    # ------------------------------------------------------------------
+
+    def _on_scenario_changed(self, scenario_name: str) -> None:
+        """场景下拉框改变时触发"""
+        if not self._updating_combo:
+            self.scenario_changed.emit(scenario_name)
 
     # ------------------------------------------------------------------
     # Internal

@@ -8,20 +8,7 @@ from PyQt6.QtGui import QPixmap
 from .image_utils import compress_if_needed
 from .models import StructuredResult
 from .parser import ResultParser
-
-SYSTEM_PROMPT = "你是一位资深运维集成专家，擅长从截图中提取工单信息。"
-
-USER_PROMPT = """请分析截图中的文字和 UI 界面，提取以下 5 个字段，严格按照 JSON 格式返回：
-
-{
-  "task_desc": "任务描述（100字以内）",
-  "platform": "协作平台（微信/钉钉/飞书/其他）",
-  "group_name": "协作群聊名称",
-  "ticket_type": "工单类型（业务/技术/排查/培训 之一）",
-  "environment": "客户环境（未知/生产/测试 之一）"
-}
-
-只返回 JSON，不要有其他文字。"""
+from .prompts import PromptManager
 
 
 class AIWorker(QThread):
@@ -30,13 +17,14 @@ class AIWorker(QThread):
     parse_error = pyqtSignal(str)   # 原始文本
 
     def __init__(self, image: QPixmap, api_key: str, model: str,
-                 api_url: str, timeout: int = 30, parent=None):
+                 api_url: str, timeout: int = 30, prompt_manager: PromptManager = None, parent=None):
         super().__init__(parent)
         self._image = image
         self._api_key = api_key
         self._model = model
         self._api_url = api_url
         self._timeout = timeout
+        self._prompt_manager = prompt_manager or PromptManager()
 
     def run(self) -> None:
         """执行 API 调用：QPixmap → bytes → 压缩 → Base64 → API → 解析。"""
@@ -79,6 +67,9 @@ class AIWorker(QThread):
 
     def _call_api(self, b64_image: str) -> str:
         """调用 SiliconFlow API，返回原始响应文本。"""
+        # 获取当前场景的提示词
+        prompt = self._prompt_manager.get_current_prompt()
+        
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
@@ -86,11 +77,11 @@ class AIWorker(QThread):
         payload = {
             "model": self._model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": prompt.system},
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": USER_PROMPT},
+                        {"type": "text", "text": prompt.user},
                         {
                             "type": "image_url",
                             "image_url": {"url": f"data:image/png;base64,{b64_image}"},
