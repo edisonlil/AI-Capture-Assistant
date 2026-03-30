@@ -35,45 +35,7 @@ class PromptsConfig:
 }
 
 只返回 JSON，不要有其他文字。"""
-                ),
-                "代码审查": PromptTemplate(
-                    system="你是一位资深代码审查专家，擅长从截图中识别代码问题。",
-                    user="""请分析截图中的代码，提取以下信息，严格按照 JSON 格式返回：
-
-{
-  "language": "编程语言",
-  "issues": ["问题1", "问题2", "问题3"],
-  "suggestions": ["建议1", "建议2"],
-  "risk_level": "低/中/高"
-}
-
-只返回 JSON，不要有其他文字。"""
-                ),
-                "数据提取": PromptTemplate(
-                    system="你是一位数据提取专家，擅长从图片中识别和提取结构化数据。",
-                    user="""请分析截图中的内容，提取所有表格、列表等结构化数据，返回 JSON 格式：
-
-{
-  "content_type": "表格/列表/表单",
-  "data": [提取的数据],
-  "completeness": "完整/部分/缺失"
-}
-
-只返回 JSON，不要有其他文字。"""
-                ),
-                "界面审计": PromptTemplate(
-                    system="你是一位 UI/UX 审计专家，擅长评估界面设计质量。",
-                    user="""请分析截图中的用户界面，评估以下方面，返回 JSON 格式：
-
-{
-  "overall_rating": 1-5,
-  "design_quality": "评价",
-  "usability_issues": ["问题1", "问题2"],
-  "improvements": ["改进建议1", "改进建议2"]
-}
-
-只返回 JSON，不要有其他文字。"""
-                ),
+                )
             }
 
 
