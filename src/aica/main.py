@@ -307,6 +307,7 @@ def main() -> None:
             parent=None,
         )
         result_dialog.exec()
+        _clear_capture_state()
         capture_locked = False
 
     def _on_ai_error(message: str) -> None:
