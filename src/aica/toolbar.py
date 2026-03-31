@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 class FloatingToolbar(QWidget):
     summarize_clicked = pyqtSignal()
+    copy_clicked = pyqtSignal()
     cancel_clicked = pyqtSignal()
     scenario_changed = pyqtSignal(str)
 
@@ -63,6 +64,11 @@ class FloatingToolbar(QWidget):
         self._btn_summarize.setObjectName("primaryButton")
         self._btn_summarize.clicked.connect(self.summarize_clicked)
         surface_layout.addWidget(self._btn_summarize)
+
+        self._btn_copy = QPushButton("复制截图")
+        self._btn_copy.setObjectName("secondaryButton")
+        self._btn_copy.clicked.connect(self.copy_clicked)
+        surface_layout.addWidget(self._btn_copy)
 
         self._btn_cancel = QPushButton("取消")
         self._btn_cancel.setObjectName("ghostButton")
@@ -164,6 +170,18 @@ class FloatingToolbar(QWidget):
             QPushButton#primaryButton:pressed {
                 background: #38bdf8;
             }
+            QPushButton#secondaryButton {
+                color: #dff7ff;
+                border: 1px solid rgba(125, 211, 252, 0.22);
+                background-color: rgba(56, 189, 248, 0.12);
+            }
+            QPushButton#secondaryButton:hover {
+                background-color: rgba(56, 189, 248, 0.2);
+                border: 1px solid rgba(125, 211, 252, 0.4);
+            }
+            QPushButton#secondaryButton:pressed {
+                background-color: rgba(56, 189, 248, 0.26);
+            }
             QPushButton#ghostButton {
                 color: #e5edf7;
                 border: 1px solid rgba(148, 163, 184, 0.18);
@@ -227,6 +245,7 @@ class FloatingToolbar(QWidget):
     def set_loading(self, loading: bool) -> None:
         self._loading = loading
         self._scenario_combo.setEnabled(not loading)
+        self._btn_copy.setEnabled(not loading)
         self._btn_cancel.setEnabled(not loading)
 
         if loading:

@@ -156,6 +156,19 @@ def main() -> None:
         current_capture = None
         toolbar.hide()
 
+    def _on_copy_capture() -> None:
+        """复制当前截图到系统剪贴板。"""
+        nonlocal current_selection, current_capture
+        if current_capture is None:
+            QMessageBox.warning(None, "错误", "当前没有可复制的截图")
+            return
+
+        QApplication.clipboard().setPixmap(current_capture)
+        _hide_overlays()
+        current_selection = None
+        current_capture = None
+        toolbar.hide()
+
     def _on_ai_finished(result) -> None:
         """AI 成功：打开结果对话框，由用户决定保存或反馈。"""
         import pyperclip
@@ -279,6 +292,7 @@ def main() -> None:
         current_overlay.selection_complete.connect(_on_selection_complete)
         current_overlay.cancelled.connect(_on_cancel)
     toolbar.summarize_clicked.connect(_on_summarize)
+    toolbar.copy_clicked.connect(_on_copy_capture)
     toolbar.cancel_clicked.connect(_on_cancel)
     toolbar.scenario_changed.connect(_on_scenario_changed)
 

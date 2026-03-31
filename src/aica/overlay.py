@@ -120,7 +120,18 @@ class OverlayWindow(QWidget):
             rect = self._current_rect()
             if rect and self._bg_pixmap:
                 global_rect = rect.translated(self.geometry().topLeft())
-                cropped = self._bg_pixmap.copy(rect)
+                dpr = self._bg_pixmap.devicePixelRatio()
+                if dpr != 1.0:
+                    scaled_rect = QRect(
+                        int(rect.x() * dpr),
+                        int(rect.y() * dpr),
+                        int(rect.width() * dpr),
+                        int(rect.height() * dpr),
+                    )
+                    cropped = self._bg_pixmap.copy(scaled_rect)
+                    cropped.setDevicePixelRatio(dpr)
+                else:
+                    cropped = self._bg_pixmap.copy(rect)
                 self.selection_complete.emit(global_rect, cropped)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
