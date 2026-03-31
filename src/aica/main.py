@@ -72,6 +72,7 @@ def main() -> None:
     def _show_overlays() -> None:
         nonlocal active_overlay
         active_overlay = None
+        toolbar.attach_to_overlay(None)
         toolbar.set_edit_mode("move")
         for current_overlay in overlays:
             current_overlay.show_overlay()
@@ -106,6 +107,7 @@ def main() -> None:
         current_capture = None
         active_overlay = None
         capture_session = []
+        toolbar.attach_to_overlay(None)
         toolbar.set_single_capture_mode()
         toolbar.hide()
 
@@ -219,6 +221,7 @@ def main() -> None:
             else:
                 current_overlay.dismiss_overlay()
 
+        toolbar.attach_to_overlay(selected_overlay)
         current_selection = rect
         current_capture = cropped
         toolbar.set_edit_mode("move")

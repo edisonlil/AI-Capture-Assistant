@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
@@ -138,6 +138,8 @@ class FloatingToolbar(QWidget):
 
         self._hint_label = QLabel("拖动可移动选区，切换工具后可直接在截图区域画框、画箭头或输入文字")
         self._hint_label.setObjectName("hintLabel")
+        self._hint_label.setWordWrap(True)
+        self._hint_label.setMaximumWidth(320)
         bottom_row.addWidget(self._hint_label, 1)
 
         surface_layout.addLayout(bottom_row)
@@ -324,6 +326,25 @@ class FloatingToolbar(QWidget):
         self._btn_copy.hide()
         self.set_edit_mode("move")
 
+    def attach_to_overlay(self, overlay: QWidget | None) -> None:
+        was_visible = self.isVisible()
+        self.hide()
+
+        if overlay is None:
+            self.setParent(None)
+            self.setWindowFlags(
+                Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnTopHint
+                | Qt.WindowType.Tool
+            )
+        else:
+            self.setParent(overlay)
+            self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Widget)
+
+        if was_visible:
+            self.show()
+            self.raise_()
+
     def show_at(self, rect: QRect) -> None:
         self.adjustSize()
 
@@ -336,12 +357,18 @@ class FloatingToolbar(QWidget):
 
         if y + self.height() > screen_geo.bottom():
             y = rect.top() - self.height() - 10
-        if x < screen_geo.left():
-            x = screen_geo.left() + 10
-        if x + self.width() > screen_geo.right():
-            x = screen_geo.right() - self.width() - 10
+        min_x = screen_geo.left() + 10
+        max_x = max(min_x, screen_geo.right() - self.width() - 10)
+        min_y = screen_geo.top() + 10
+        max_y = max(min_y, screen_geo.bottom() - self.height() - 10)
+        x = min(max(x, min_x), max_x)
+        y = min(max(y, min_y), max_y)
 
-        self.move(x, y)
+        if self.parentWidget() is not None:
+            parent_top_left = self.parentWidget().geometry().topLeft()
+            self.move(QPoint(x, y) - parent_top_left)
+        else:
+            self.move(x, y)
         self.show()
         self.raise_()
 
