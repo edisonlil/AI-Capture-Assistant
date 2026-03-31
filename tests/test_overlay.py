@@ -1,12 +1,11 @@
-"""单元测试：normalize_rect 矩形规范化"""
-from PyQt6.QtCore import QPoint
+"""Unit tests for overlay geometry helpers."""
+from PyQt6.QtCore import QPoint, QRect
 
-from src.aica.overlay import normalize_rect
+from src.aica.overlay import normalize_rect, translate_rect_within_bounds
 
 
 class TestNormalizeRect:
     def test_top_left_to_bottom_right(self):
-        """标准方向：左上 → 右下"""
         r = normalize_rect(QPoint(10, 20), QPoint(100, 200))
         assert r.left() == 10
         assert r.top() == 20
@@ -14,7 +13,6 @@ class TestNormalizeRect:
         assert r.height() == 180
 
     def test_bottom_right_to_top_left(self):
-        """反向拖拽：右下 → 左上，结果应与正向一致"""
         r = normalize_rect(QPoint(100, 200), QPoint(10, 20))
         assert r.left() == 10
         assert r.top() == 20
@@ -22,19 +20,16 @@ class TestNormalizeRect:
         assert r.height() == 180
 
     def test_top_right_to_bottom_left(self):
-        """右上 → 左下"""
         r = normalize_rect(QPoint(100, 20), QPoint(10, 200))
         assert r.left() == 10
         assert r.top() == 20
 
     def test_bottom_left_to_top_right(self):
-        """左下 → 右上"""
         r = normalize_rect(QPoint(10, 200), QPoint(100, 20))
         assert r.left() == 10
         assert r.top() == 20
 
     def test_left_always_le_right(self):
-        """任意两点，left 始终 ≤ right"""
         cases = [
             (QPoint(0, 0), QPoint(50, 50)),
             (QPoint(50, 50), QPoint(0, 0)),
@@ -45,7 +40,6 @@ class TestNormalizeRect:
             assert r.left() <= r.right(), f"left > right for {p1}, {p2}"
 
     def test_top_always_le_bottom(self):
-        """任意两点，top 始终 ≤ bottom"""
         cases = [
             (QPoint(0, 0), QPoint(50, 50)),
             (QPoint(50, 50), QPoint(0, 0)),
@@ -56,7 +50,32 @@ class TestNormalizeRect:
             assert r.top() <= r.bottom(), f"top > bottom for {p1}, {p2}"
 
     def test_same_point_gives_zero_size(self):
-        """起点终点相同时，宽高为 0"""
         r = normalize_rect(QPoint(50, 50), QPoint(50, 50))
         assert r.width() == 0
         assert r.height() == 0
+
+
+class TestTranslateRectWithinBounds:
+    def test_moves_rect_when_space_is_available(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(50, 60, 100, 80)
+
+        moved = translate_rect_within_bounds(rect, QPoint(40, 25), bounds)
+
+        assert moved == QRect(90, 85, 100, 80)
+
+    def test_clamps_rect_to_top_left_boundary(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(50, 60, 100, 80)
+
+        moved = translate_rect_within_bounds(rect, QPoint(-100, -200), bounds)
+
+        assert moved == QRect(0, 0, 100, 80)
+
+    def test_clamps_rect_to_bottom_right_boundary(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(320, 240, 100, 80)
+
+        moved = translate_rect_within_bounds(rect, QPoint(100, 80), bounds)
+
+        assert moved == QRect(300, 220, 100, 80)

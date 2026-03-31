@@ -1,13 +1,15 @@
-﻿from PyQt6.QtCore import QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QComboBox,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -18,8 +20,17 @@ class FloatingToolbar(QWidget):
     copy_clicked = pyqtSignal()
     cancel_clicked = pyqtSignal()
     scenario_changed = pyqtSignal(str)
+    edit_mode_changed = pyqtSignal(str)
+    undo_clicked = pyqtSignal()
+    clear_annotations_clicked = pyqtSignal()
 
     _LOADING_FRAMES = ["分析中", "分析中.", "分析中..", "分析中..."]
+    _EDIT_MODE_ITEMS = (
+        ("移动", "move"),
+        ("方框", "rect"),
+        ("箭头", "arrow"),
+        ("文字", "text"),
+    )
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -30,6 +41,8 @@ class FloatingToolbar(QWidget):
         self._timer.setInterval(180)
         self._timer.timeout.connect(self._tick_loading)
         self._updating_combo = False
+        self._updating_edit_mode = False
+        self._edit_buttons: dict[str, QPushButton] = {}
 
         self._setup_ui()
         self._apply_style()
@@ -48,46 +61,86 @@ class FloatingToolbar(QWidget):
 
         self._surface = QFrame()
         self._surface.setObjectName("toolbarSurface")
-        surface_layout = QHBoxLayout(self._surface)
+        surface_layout = QVBoxLayout(self._surface)
         surface_layout.setContentsMargins(10, 8, 10, 8)
         surface_layout.setSpacing(8)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(8)
 
         self._status_label = QLabel("")
         self._status_label.setObjectName("statusLabel")
         self._status_label.hide()
-        surface_layout.addWidget(self._status_label)
+        top_row.addWidget(self._status_label)
 
         self._scene_label = QLabel("场景")
         self._scene_label.setObjectName("toolbarLabel")
-        surface_layout.addWidget(self._scene_label)
+        top_row.addWidget(self._scene_label)
 
         self._scenario_combo = QComboBox()
         self._scenario_combo.setObjectName("scenarioCombo")
         self._scenario_combo.currentTextChanged.connect(self._on_scenario_changed)
         self._scenario_combo.setMinimumWidth(132)
         self._scenario_combo.setMaximumWidth(170)
-        surface_layout.addWidget(self._scenario_combo)
+        top_row.addWidget(self._scenario_combo)
 
         self._btn_summarize = QPushButton("智能总结")
         self._btn_summarize.setObjectName("primaryButton")
         self._btn_summarize.clicked.connect(self.summarize_clicked)
-        surface_layout.addWidget(self._btn_summarize)
+        top_row.addWidget(self._btn_summarize)
 
         self._btn_continue = QPushButton("继续截图")
         self._btn_continue.setObjectName("secondaryButton")
         self._btn_continue.clicked.connect(self.continue_capture_clicked)
-        surface_layout.addWidget(self._btn_continue)
+        top_row.addWidget(self._btn_continue)
 
         self._btn_copy = QPushButton("复制截图")
         self._btn_copy.setObjectName("secondaryButton")
         self._btn_copy.clicked.connect(self.copy_clicked)
-        surface_layout.addWidget(self._btn_copy)
+        top_row.addWidget(self._btn_copy)
 
         self._btn_cancel = QPushButton("取消")
         self._btn_cancel.setObjectName("ghostButton")
         self._btn_cancel.clicked.connect(self.cancel_clicked)
-        surface_layout.addWidget(self._btn_cancel)
+        top_row.addWidget(self._btn_cancel)
 
+        surface_layout.addLayout(top_row)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(0, 0, 0, 0)
+        bottom_row.setSpacing(6)
+
+        self._edit_label = QLabel("编辑")
+        self._edit_label.setObjectName("toolbarLabel")
+        bottom_row.addWidget(self._edit_label)
+
+        self._edit_group = QButtonGroup(self)
+        self._edit_group.setExclusive(True)
+        for label, mode in self._EDIT_MODE_ITEMS:
+            button = QPushButton(label)
+            button.setObjectName("modeButton")
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked, current_mode=mode: self._on_edit_mode_clicked(current_mode, checked))
+            self._edit_group.addButton(button)
+            self._edit_buttons[mode] = button
+            bottom_row.addWidget(button)
+
+        self._btn_undo = QPushButton("撤销")
+        self._btn_undo.setObjectName("ghostButton")
+        self._btn_undo.clicked.connect(self.undo_clicked)
+        bottom_row.addWidget(self._btn_undo)
+
+        self._btn_clear = QPushButton("清空")
+        self._btn_clear.setObjectName("ghostButton")
+        self._btn_clear.clicked.connect(self.clear_annotations_clicked)
+        bottom_row.addWidget(self._btn_clear)
+
+        self._hint_label = QLabel("拖动可移动选区，切换工具后可直接在截图区域画框、画箭头或输入文字")
+        self._hint_label.setObjectName("hintLabel")
+        bottom_row.addWidget(self._hint_label, 1)
+
+        surface_layout.addLayout(bottom_row)
         root_layout.addWidget(self._surface)
 
         shadow = QGraphicsDropShadowEffect(self)
@@ -95,6 +148,8 @@ class FloatingToolbar(QWidget):
         shadow.setOffset(0, 6)
         shadow.setColor(QColor(7, 10, 18, 110))
         self._surface.setGraphicsEffect(shadow)
+
+        self.set_edit_mode("move")
 
     def _apply_style(self):
         self.setStyleSheet(
@@ -123,6 +178,11 @@ class FloatingToolbar(QWidget):
                 padding: 4px 8px;
                 font-size: 10px;
                 font-weight: 700;
+            }
+            QLabel#hintLabel {
+                color: rgba(191, 219, 254, 0.82);
+                font-size: 10px;
+                padding-left: 4px;
             }
             QComboBox#scenarioCombo {
                 background-color: rgba(255, 255, 255, 0.07);
@@ -170,6 +230,27 @@ class FloatingToolbar(QWidget):
                 font-size: 11px;
                 font-weight: 700;
                 min-width: 68px;
+            }
+            QPushButton#modeButton {
+                min-width: 48px;
+                padding: 5px 10px;
+                color: #dff7ff;
+                border: 1px solid rgba(125, 211, 252, 0.18);
+                background-color: rgba(56, 189, 248, 0.08);
+            }
+            QPushButton#modeButton:hover {
+                border: 1px solid rgba(125, 211, 252, 0.36);
+                background-color: rgba(56, 189, 248, 0.14);
+            }
+            QPushButton#modeButton:checked {
+                color: #08111f;
+                border: 1px solid rgba(125, 211, 252, 0.55);
+                background: qlineargradient(
+                    x1: 0, y1: 0, x2: 1, y2: 1,
+                    stop: 0 #a5f3fc,
+                    stop: 0.55 #7dd3fc,
+                    stop: 1 #38bdf8
+                );
             }
             QPushButton#primaryButton {
                 color: #08111f;
@@ -231,6 +312,7 @@ class FloatingToolbar(QWidget):
         self._btn_continue.setText("继续截图")
         self._btn_continue.show()
         self._btn_copy.show()
+        self.set_edit_mode("move")
 
     def set_multi_capture_mode(self, capture_count: int) -> None:
         self._toolbar_mode = "multi"
@@ -240,6 +322,7 @@ class FloatingToolbar(QWidget):
         self._btn_continue.setText("添加下一张")
         self._btn_continue.show()
         self._btn_copy.hide()
+        self.set_edit_mode("move")
 
     def show_at(self, rect: QRect) -> None:
         self.adjustSize()
@@ -278,6 +361,14 @@ class FloatingToolbar(QWidget):
     def get_current_scenario(self) -> str:
         return self._scenario_combo.currentText()
 
+    def set_edit_mode(self, mode: str) -> None:
+        button = self._edit_buttons.get(mode)
+        if button is None:
+            return
+        self._updating_edit_mode = True
+        button.setChecked(True)
+        self._updating_edit_mode = False
+
     def is_loading(self) -> bool:
         return self._loading
 
@@ -287,6 +378,10 @@ class FloatingToolbar(QWidget):
         self._btn_continue.setEnabled(not loading)
         self._btn_copy.setEnabled(not loading)
         self._btn_cancel.setEnabled(not loading)
+        self._btn_undo.setEnabled(not loading)
+        self._btn_clear.setEnabled(not loading)
+        for button in self._edit_buttons.values():
+            button.setEnabled(not loading)
 
         if loading:
             self._loading_frame = 0
@@ -304,6 +399,10 @@ class FloatingToolbar(QWidget):
     def _on_scenario_changed(self, scenario_name: str) -> None:
         if not self._updating_combo:
             self.scenario_changed.emit(scenario_name)
+
+    def _on_edit_mode_clicked(self, mode: str, checked: bool) -> None:
+        if checked and not self._updating_edit_mode:
+            self.edit_mode_changed.emit(mode)
 
     def _tick_loading(self):
         self._loading_frame = (self._loading_frame + 1) % len(self._LOADING_FRAMES)
