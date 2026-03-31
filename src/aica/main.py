@@ -1,4 +1,4 @@
-"""AICA entrypoint: initialize app and connect the main workflow."""
+﻿"""AICA entrypoint: initialize app and connect the main workflow."""
 import ctypes
 import os
 import sys
@@ -6,6 +6,7 @@ import traceback
 from datetime import datetime
 
 from PyQt6.QtCore import QRect, QTimer
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from aica.config import ConfigManager
@@ -16,7 +17,7 @@ from aica.overlay import OverlayWindow
 from aica.prompts import PromptManager
 from aica.result_dialog import ResultDialog
 from aica.toolbar import FloatingToolbar
-from aica.worker import AIWorker, FeedbackOptimizeWorker
+from aica.worker import AIWorker, FeedbackOptimizeWorker, MultiCaptureAIWorker
 
 
 def _setup_exception_handler() -> None:
@@ -61,8 +62,9 @@ def main() -> None:
     toolbar.set_current_scenario(prompt_mgr.get_current_scenario_name())
 
     current_selection: QRect | None = None
-    current_capture = None
-    current_worker: AIWorker | None = None
+    current_capture: QPixmap | None = None
+    capture_session: list[QPixmap] = []
+    current_worker = None
     feedback_workers: list[FeedbackOptimizeWorker] = []
     capture_locked = False
 
@@ -73,6 +75,36 @@ def main() -> None:
     def _hide_overlays() -> None:
         for current_overlay in overlays:
             current_overlay.hide_overlay()
+
+    def _clear_capture_state() -> None:
+        nonlocal current_selection, current_capture, capture_session
+        _hide_overlays()
+        current_selection = None
+        current_capture = None
+        capture_session = []
+        toolbar.set_single_capture_mode()
+        toolbar.hide()
+
+    def _restore_toolbar_for_current_capture() -> None:
+        if current_capture is None or current_selection is None:
+            return
+        if capture_session:
+            toolbar.set_multi_capture_mode(_session_capture_count())
+        else:
+            toolbar.set_single_capture_mode()
+        toolbar.show_at(current_selection)
+
+    def _session_capture_count() -> int:
+        return len(capture_session) + (1 if current_capture is not None else 0)
+
+    def _queue_current_capture() -> bool:
+        nonlocal current_selection, current_capture
+        if current_capture is None:
+            return False
+        capture_session.append(current_capture)
+        current_selection = None
+        current_capture = None
+        return True
 
     def _cleanup_feedback_worker(worker: FeedbackOptimizeWorker) -> None:
         if worker in feedback_workers:
@@ -127,7 +159,7 @@ def main() -> None:
 
     def _on_hotkey() -> None:
         nonlocal capture_locked
-        if capture_locked or toolbar.is_loading():
+        if capture_locked or toolbar.is_loading() or current_capture is not None:
             return
 
         if any(current_overlay.isVisible() for current_overlay in overlays):
@@ -137,7 +169,7 @@ def main() -> None:
             toolbar.hide()
             QTimer.singleShot(50, _show_overlays)
 
-    def _on_selection_complete(rect: QRect, cropped) -> None:
+    def _on_selection_complete(rect: QRect, cropped: QPixmap) -> None:
         nonlocal current_selection, current_capture
         selected_overlay = app.sender()
         for current_overlay in overlays:
@@ -146,14 +178,44 @@ def main() -> None:
                 current_overlay.raise_()
             else:
                 current_overlay.hide_overlay()
+
         current_selection = rect
         current_capture = cropped
+        if capture_session:
+            toolbar.set_multi_capture_mode(_session_capture_count())
+        else:
+            toolbar.set_single_capture_mode()
         toolbar.show_at(rect)
 
+    def _create_analysis_worker(images: list[QPixmap], config):
+        if len(images) == 1:
+            return AIWorker(
+                images[0],
+                config.api_key,
+                config.model,
+                config.api_base_url,
+                config.timeout_seconds,
+                prompt_manager=prompt_mgr,
+                scenario=toolbar.get_current_scenario(),
+            )
+        return MultiCaptureAIWorker(
+            images,
+            config.api_key,
+            config.model,
+            config.api_base_url,
+            config.timeout_seconds,
+            prompt_manager=prompt_mgr,
+            scenario=toolbar.get_current_scenario(),
+        )
+
     def _on_summarize() -> None:
-        nonlocal current_worker, current_capture, capture_locked
-        print(f"[DEBUG] _on_summarize called, current_selection={current_selection}")
-        if current_selection is None or current_capture is None or capture_locked:
+        nonlocal current_worker, capture_locked
+        print(f"[DEBUG] _on_summarize called, current_selection={current_selection}, session_count={len(capture_session)}")
+        if current_capture is None or capture_locked:
+            return
+
+        images_to_analyze = [*capture_session, current_capture]
+        if not images_to_analyze:
             return
 
         capture_locked = True
@@ -164,46 +226,33 @@ def main() -> None:
         if not config.api_key:
             capture_locked = False
             QMessageBox.warning(None, "配置错误", "请先在 ~/.aica/config.json 中配置 api_key")
-            return
-
-        if current_capture is None:
-            capture_locked = False
-            QMessageBox.warning(None, "错误", "无法获取截图")
+            _restore_toolbar_for_current_capture()
             return
 
         toolbar.set_loading(True)
-        current_worker = AIWorker(
-            current_capture,
-            config.api_key,
-            config.model,
-            config.api_base_url,
-            config.timeout_seconds,
-            prompt_manager=prompt_mgr,
-            scenario=toolbar.get_current_scenario(),
-        )
+        current_worker = _create_analysis_worker(images_to_analyze, config)
         current_worker.finished.connect(_on_ai_finished)
         current_worker.error.connect(_on_ai_error)
         current_worker.parse_error.connect(_on_ai_parse_error)
         current_worker.start()
 
-    def _on_cancel() -> None:
-        nonlocal current_selection, current_capture
+    def _on_continue_capture() -> None:
+        if current_capture is None:
+            return
+        _queue_current_capture()
         _hide_overlays()
-        current_selection = None
-        current_capture = None
         toolbar.hide()
 
+    def _on_cancel() -> None:
+        _clear_capture_state()
+
     def _on_copy_capture() -> None:
-        nonlocal current_selection, current_capture
         if current_capture is None:
             QMessageBox.warning(None, "错误", "当前没有可复制的截图")
             return
 
         QApplication.clipboard().setPixmap(current_capture)
-        _hide_overlays()
-        current_selection = None
-        current_capture = None
-        toolbar.hide()
+        _clear_capture_state()
 
     def _on_ai_finished(result) -> None:
         import pyperclip
@@ -214,8 +263,7 @@ def main() -> None:
         def on_save_result(result_str):
             pyperclip.copy(result_str)
             QMessageBox.information(None, "完成", "结果已复制到剪贴板")
-            _hide_overlays()
-            toolbar.hide()
+            _clear_capture_state()
 
         def on_feedback(result_str, feedback_data):
             result_dialog.close()
@@ -223,7 +271,7 @@ def main() -> None:
             feedback_data.original_result = str(result)
             feedback_data.edited_result = result_str
             feedback_data.user_edited = str(result) != result_str
-            feedback_data.image_base64 = current_worker._image_base64 if current_worker else ""
+            feedback_data.image_base64 = getattr(current_worker, "_feedback_image_base64", "")
             feedback_data.correction = {"raw": result_str}
 
             def on_save_feedback(fb_data, optimize_now):
@@ -235,14 +283,10 @@ def main() -> None:
                     )
                     _start_feedback_optimization(fb_data)
                 else:
-                    QMessageBox.information(
-                        None,
-                        "Feedback Saved",
-                        "Feedback saved.",
-                    )
-                _hide_overlays()
-                toolbar.hide()
+                    QMessageBox.information(None, "Feedback Saved", "Feedback saved.")
+                _clear_capture_state()
 
+            config = config_mgr.load()
             feedback_panel = FeedbackPanel(
                 result_str,
                 feedback_data,
@@ -270,6 +314,7 @@ def main() -> None:
         toolbar.set_loading(False)
         capture_locked = False
         QMessageBox.critical(None, "错误", message)
+        _restore_toolbar_for_current_capture()
 
     def _on_ai_parse_error(raw_text: str) -> None:
         import pyperclip
@@ -279,8 +324,7 @@ def main() -> None:
         toolbar.set_loading(False)
         capture_locked = False
         QMessageBox.warning(None, "格式异常", "AI 返回格式异常，已将原始内容写入剪贴板")
-        _hide_overlays()
-        toolbar.hide()
+        _restore_toolbar_for_current_capture()
 
     def _on_scenario_changed(scenario_name: str) -> None:
         if prompt_mgr.set_current_scenario(scenario_name):
@@ -291,6 +335,7 @@ def main() -> None:
         current_overlay.selection_complete.connect(_on_selection_complete)
         current_overlay.cancelled.connect(_on_cancel)
     toolbar.summarize_clicked.connect(_on_summarize)
+    toolbar.continue_capture_clicked.connect(_on_continue_capture)
     toolbar.copy_clicked.connect(_on_copy_capture)
     toolbar.cancel_clicked.connect(_on_cancel)
     toolbar.scenario_changed.connect(_on_scenario_changed)

@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QRect, Qt, QTimer, pyqtSignal
+﻿from PyQt6.QtCore import QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 class FloatingToolbar(QWidget):
     summarize_clicked = pyqtSignal()
+    continue_capture_clicked = pyqtSignal()
     copy_clicked = pyqtSignal()
     cancel_clicked = pyqtSignal()
     scenario_changed = pyqtSignal(str)
@@ -24,6 +25,7 @@ class FloatingToolbar(QWidget):
         super().__init__(parent)
         self._loading = False
         self._loading_frame = 0
+        self._toolbar_mode = "single"
         self._timer = QTimer(self)
         self._timer.setInterval(180)
         self._timer.timeout.connect(self._tick_loading)
@@ -31,6 +33,7 @@ class FloatingToolbar(QWidget):
 
         self._setup_ui()
         self._apply_style()
+        self.set_single_capture_mode()
 
     def _setup_ui(self):
         self.setWindowFlags(
@@ -49,6 +52,11 @@ class FloatingToolbar(QWidget):
         surface_layout.setContentsMargins(10, 8, 10, 8)
         surface_layout.setSpacing(8)
 
+        self._status_label = QLabel("")
+        self._status_label.setObjectName("statusLabel")
+        self._status_label.hide()
+        surface_layout.addWidget(self._status_label)
+
         self._scene_label = QLabel("场景")
         self._scene_label.setObjectName("toolbarLabel")
         surface_layout.addWidget(self._scene_label)
@@ -64,6 +72,11 @@ class FloatingToolbar(QWidget):
         self._btn_summarize.setObjectName("primaryButton")
         self._btn_summarize.clicked.connect(self.summarize_clicked)
         surface_layout.addWidget(self._btn_summarize)
+
+        self._btn_continue = QPushButton("继续截图")
+        self._btn_continue.setObjectName("secondaryButton")
+        self._btn_continue.clicked.connect(self.continue_capture_clicked)
+        surface_layout.addWidget(self._btn_continue)
 
         self._btn_copy = QPushButton("复制截图")
         self._btn_copy.setObjectName("secondaryButton")
@@ -101,6 +114,15 @@ class FloatingToolbar(QWidget):
                 font-size: 11px;
                 font-weight: 600;
                 padding: 0 2px 0 2px;
+            }
+            QLabel#statusLabel {
+                color: #dbeafe;
+                background-color: rgba(59, 130, 246, 0.18);
+                border: 1px solid rgba(96, 165, 250, 0.24);
+                border-radius: 9px;
+                padding: 4px 8px;
+                font-size: 10px;
+                font-weight: 700;
             }
             QComboBox#scenarioCombo {
                 background-color: rgba(255, 255, 255, 0.07);
@@ -202,6 +224,23 @@ class FloatingToolbar(QWidget):
             """
         )
 
+    def set_single_capture_mode(self) -> None:
+        self._toolbar_mode = "single"
+        self._status_label.hide()
+        self._btn_summarize.setText("智能总结")
+        self._btn_continue.setText("继续截图")
+        self._btn_continue.show()
+        self._btn_copy.show()
+
+    def set_multi_capture_mode(self, capture_count: int) -> None:
+        self._toolbar_mode = "multi"
+        self._status_label.setText(f"已收集 {capture_count} 张")
+        self._status_label.show()
+        self._btn_summarize.setText("完成总结")
+        self._btn_continue.setText("添加下一张")
+        self._btn_continue.show()
+        self._btn_copy.hide()
+
     def show_at(self, rect: QRect) -> None:
         self.adjustSize()
 
@@ -245,6 +284,7 @@ class FloatingToolbar(QWidget):
     def set_loading(self, loading: bool) -> None:
         self._loading = loading
         self._scenario_combo.setEnabled(not loading)
+        self._btn_continue.setEnabled(not loading)
         self._btn_copy.setEnabled(not loading)
         self._btn_cancel.setEnabled(not loading)
 
@@ -256,7 +296,10 @@ class FloatingToolbar(QWidget):
         else:
             self._timer.stop()
             self._btn_summarize.setEnabled(True)
-            self._btn_summarize.setText("智能总结")
+            if self._toolbar_mode == "multi":
+                self._btn_summarize.setText("完成总结")
+            else:
+                self._btn_summarize.setText("智能总结")
 
     def _on_scenario_changed(self, scenario_name: str) -> None:
         if not self._updating_combo:

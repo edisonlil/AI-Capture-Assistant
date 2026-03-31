@@ -1,59 +1,22 @@
-"""AI workers: screenshot analysis and feedback optimization."""
+﻿"""AI workers: screenshot analysis and feedback optimization."""
 import base64
 
 import requests
 from PyQt6.QtCore import QBuffer, QByteArray, QThread, pyqtSignal
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QPainter, QPixmap
 
 from .feedback import FeedbackAnalyzer, FeedbackCollector, FeedbackData
 from .image_utils import compress_if_needed
-from .models import StructuredResult
 from .parser import ResultParser
 from .prompt_optimizer import PromptOptimizer
 from .prompts import PromptManager
 
 
-class AIWorker(QThread):
+class _BaseVisionWorker(QThread):
     finished = pyqtSignal(object)
     error = pyqtSignal(str)
     parse_error = pyqtSignal(str)
     show_result = pyqtSignal(object, str, str)
-
-    def __init__(self, image: QPixmap, api_key: str, model: str,
-                 api_url: str, timeout: int = 30,
-                 prompt_manager: PromptManager = None,
-                 scenario: str = "工单提取",
-                 parent=None):
-        super().__init__(parent)
-        self._image = image
-        self._image_base64 = self._pixmap_to_base64(image)
-        self._api_key = api_key
-        self._model = model
-        self._api_url = api_url
-        self._timeout = timeout
-        self._prompt_manager = prompt_manager or PromptManager()
-        self._scenario = scenario
-        self._collector = FeedbackCollector()
-
-    def run(self) -> None:
-        try:
-            img_bytes = self._pixmap_to_bytes(self._image)
-            img_bytes = compress_if_needed(img_bytes)
-            b64_str = base64.b64encode(img_bytes).decode("utf-8")
-            raw_text = self._call_api(b64_str)
-
-            try:
-                result = ResultParser.parse(raw_text)
-                self.show_result.emit(result, self._scenario, self._model)
-                self.finished.emit(result)
-            except (ValueError, KeyError, TypeError):
-                self.parse_error.emit(raw_text)
-        except requests.Timeout:
-            self.error.emit("请求超时，请检查网络后重试")
-        except requests.RequestException as exc:
-            self.error.emit(f"网络错误: {exc}")
-        except Exception as exc:
-            self.error.emit(f"未知错误: {exc}")
 
     def _pixmap_to_bytes(self, pixmap: QPixmap) -> bytes:
         byte_array = QByteArray()
@@ -67,9 +30,63 @@ class AIWorker(QThread):
         img_bytes = self._pixmap_to_bytes(pixmap)
         return base64.b64encode(img_bytes).decode("utf-8")
 
+    def _encode_for_api(self, pixmap: QPixmap) -> str:
+        img_bytes = self._pixmap_to_bytes(pixmap)
+        img_bytes = compress_if_needed(img_bytes)
+        return base64.b64encode(img_bytes).decode("utf-8")
+
+    def _build_combined_preview(self, pixmaps: list[QPixmap]) -> QPixmap:
+        if not pixmaps:
+            return QPixmap()
+
+        width = max(pixmap.width() for pixmap in pixmaps)
+        total_height = sum(pixmap.height() for pixmap in pixmaps)
+        combined = QPixmap(width, total_height)
+        combined.fill()
+
+        painter = QPainter(combined)
+        offset_y = 0
+        for pixmap in pixmaps:
+            painter.drawPixmap(0, offset_y, pixmap)
+            offset_y += pixmap.height()
+        painter.end()
+        return combined
+
+
+class AIWorker(_BaseVisionWorker):
+    def __init__(self, image: QPixmap, api_key: str, model: str,
+                 api_url: str, timeout: int = 30,
+                 prompt_manager: PromptManager = None,
+                 scenario: str = "工单提取",
+                 parent=None):
+        super().__init__(parent)
+        self._image = image
+        self._feedback_image_base64 = self._pixmap_to_base64(image)
+        self._api_key = api_key
+        self._model = model
+        self._api_url = api_url
+        self._timeout = timeout
+        self._prompt_manager = prompt_manager or PromptManager()
+        self._scenario = scenario
+
+    def run(self) -> None:
+        try:
+            raw_text = self._call_api(self._encode_for_api(self._image))
+            try:
+                result = ResultParser.parse(raw_text)
+                self.show_result.emit(result, self._scenario, self._model)
+                self.finished.emit(result)
+            except (ValueError, KeyError, TypeError):
+                self.parse_error.emit(raw_text)
+        except requests.Timeout:
+            self.error.emit("请求超时，请检查网络后重试")
+        except requests.RequestException as exc:
+            self.error.emit(f"网络错误: {exc}")
+        except Exception as exc:
+            self.error.emit(f"未知错误: {exc}")
+
     def _call_api(self, b64_image: str) -> str:
         prompt = self._prompt_manager.get_current_prompt()
-
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
@@ -82,26 +99,94 @@ class AIWorker(QThread):
                     "role": "user",
                     "content": [
                         {"type": "text", "text": prompt.user},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/png;base64,{b64_image}"},
-                        },
+                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}},
                     ],
                 },
             ],
             "temperature": 0.3,
         }
-
         response = requests.post(
             self._api_url,
             json=payload,
             headers=headers,
             timeout=self._timeout,
         )
-
         if response.status_code != 200:
             raise requests.RequestException(f"HTTP {response.status_code}")
+        data = response.json()
+        return data["choices"][0]["message"]["content"]
 
+
+class MultiCaptureAIWorker(_BaseVisionWorker):
+    def __init__(self, images: list[QPixmap], api_key: str, model: str,
+                 api_url: str, timeout: int = 30,
+                 prompt_manager: PromptManager = None,
+                 scenario: str = "工单提取",
+                 parent=None):
+        super().__init__(parent)
+        self._images = images
+        self._feedback_image_base64 = self._pixmap_to_base64(self._build_combined_preview(images))
+        self._api_key = api_key
+        self._model = model
+        self._api_url = api_url
+        self._timeout = timeout
+        self._prompt_manager = prompt_manager or PromptManager()
+        self._scenario = scenario
+
+    def run(self) -> None:
+        try:
+            raw_text = self._call_api()
+            try:
+                result = ResultParser.parse(raw_text)
+                self.show_result.emit(result, self._scenario, self._model)
+                self.finished.emit(result)
+            except (ValueError, KeyError, TypeError):
+                self.parse_error.emit(raw_text)
+        except requests.Timeout:
+            self.error.emit("请求超时，请检查网络后重试")
+        except requests.RequestException as exc:
+            self.error.emit(f"网络错误: {exc}")
+        except Exception as exc:
+            self.error.emit(f"未知错误: {exc}")
+
+    def _call_api(self) -> str:
+        prompt = self._prompt_manager.get_current_prompt()
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+
+        multi_intro = (
+            "以下是同一问题场景下按时间顺序截取的多张连续聊天截图。"
+            "请把它们视为一个整体进行理解，按截图顺序整合信息，"
+            "自动忽略相邻截图中的重复内容，并输出符合当前场景要求的最终总结。"
+        )
+        content = [{"type": "text", "text": f"{multi_intro}\n\n{prompt.user}"}]
+        for index, pixmap in enumerate(self._images, 1):
+            content.append({"type": "text", "text": f"第 {index} 张截图"})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{self._encode_for_api(pixmap)}"},
+                }
+            )
+
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": prompt.system},
+                {"role": "user", "content": content},
+            ],
+            "temperature": 0.3,
+        }
+        response = requests.post(
+            self._api_url,
+            json=payload,
+            headers=headers,
+            timeout=self._timeout,
+        )
+        if response.status_code != 200:
+            raise requests.RequestException(f"HTTP {response.status_code}")
         data = response.json()
         return data["choices"][0]["message"]["content"]
 
