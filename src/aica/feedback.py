@@ -20,11 +20,20 @@ class FeedbackData:
     # 原始AI输出
     ai_output: Dict = field(default_factory=dict)
     
+    # 用户编辑（如果有）
+    user_edited: bool = False  # 是否进行了二次编辑
+    original_result: str = ""  # 编辑前的结果
+    edited_result: str = ""  # 编辑后的结果
+    
     # 用户反馈
     feedback_status: str = "correct"  # correct / partial / incorrect
     problem_tags: List[str] = field(default_factory=list)  # ["OCR错误", "逻辑错误", "格式问题"]
     correction: Dict = field(default_factory=dict)  # 用户提供的正确答案
     notes: str = ""  # 用户的补充说明
+    
+    # AI分析结果
+    analysis: str = ""  # AI生成的错误根因分析
+    improvement_suggestion: str = ""  # AI生成的改进建议
     
     def to_dict(self) -> Dict:
         """转为可序列化的字典"""

@@ -61,6 +61,11 @@ class ResultDialog(QDialog):
         self._result_edit.setFont(self._result_edit.font())
         layout.addWidget(self._result_edit)
         
+        # 提示信息
+        hint = QLabel("💡 编辑结果后点击\"不保存\"可反馈修正内容，系统将对比修改前后进行智能分析")
+        hint.setStyleSheet("color: #666666; font-size: 11px;")
+        layout.addWidget(hint)
+        
         # 按钮区域
         button_layout = QHBoxLayout()
         button_layout.addStretch()
@@ -133,6 +138,9 @@ class ResultDialog(QDialog):
             scenario=self._scenario,
             model=self._model,
             ai_output={"raw": self._original_result_str},
+            user_edited=(edited_result != self._original_result_str),
+            original_result=self._original_result_str,
+            edited_result=edited_result,
             feedback_status="incorrect"
         )
         

@@ -4,7 +4,7 @@ from typing import Callable, Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QTextEdit,
-    QPushButton, QCheckBox, QFormLayout, QWidget, QGroupBox, QScrollArea
+    QPushButton, QFormLayout, QWidget, QGroupBox, QScrollArea
 )
 
 from aica.feedback import FeedbackData, FeedbackCollector, FeedbackAnalyzer
@@ -68,47 +68,18 @@ class FeedbackPanel(QDialog):
         scroll_layout.setSpacing(12)
         
         # ==================== AI识别的结果 ====================
-        ai_group = QGroupBox("AI识别的结果")
+        ai_group = QGroupBox("AI识别的结果（可编辑以对比修正）")
         ai_layout = QVBoxLayout(ai_group)
         
-        ai_display = QTextEdit()
-        ai_display.setPlainText(self._result_str)
-        ai_display.setReadOnly(True)
-        ai_display.setMaximumHeight(100)
-        ai_layout.addWidget(ai_display)
+        self._ai_result_edit = QTextEdit()
+        self._ai_result_edit.setPlainText(self._result_str)
+        self._ai_result_edit.setMaximumHeight(120)
+        ai_layout.addWidget(self._ai_result_edit)
         
         scroll_layout.addWidget(ai_group)
         
-        # ==================== 问题所在 ====================
-        problem_group = QGroupBox("问题所在 (可多选)")
-        problem_layout = QVBoxLayout(problem_group)
-        
-        self._problem_checks = {}
-        for tag in self.PROBLEM_TAGS:
-            check = QCheckBox(tag)
-            check.setChecked(tag in self._feedback_data.problem_tags)
-            self._problem_checks[tag] = check
-            problem_layout.addWidget(check)
-        
-        scroll_layout.addWidget(problem_group)
-        
-        # ==================== 正确答案应该是 ====================
-        correction_group = QGroupBox("正确答案应该是")
-        correction_layout = QVBoxLayout(correction_group)
-        
-        self._correction_edit = QTextEdit()
-        if self._feedback_data.correction:
-            self._correction_edit.setPlainText(
-                self._feedback_data.correction.get("raw", "")
-            )
-        else:
-            self._correction_edit.setPlainText(self._result_str)
-        correction_layout.addWidget(self._correction_edit)
-        
-        scroll_layout.addWidget(correction_group)
-        
         # ==================== 补充说明 ====================
-        notes_group = QGroupBox("补充说明 (可选)")
+        notes_group = QGroupBox("您对这个错误的额外说明 (可选)")
         notes_layout = QVBoxLayout(notes_group)
         
         self._notes_edit = QTextEdit()
@@ -204,17 +175,17 @@ class FeedbackPanel(QDialog):
     
     def _on_save_feedback(self):
         """保存反馈"""
-        # 更新反馈数据
-        self._feedback_data.problem_tags = [
-            tag for tag, check in self._problem_checks.items()
-            if check.isChecked()
-        ]
+        # 获取编辑后的AI结果
+        edited_ai_result = self._ai_result_edit.toPlainText()
         
-        self._feedback_data.correction = {
-            "raw": self._correction_edit.toPlainText()
-        }
-        
+        # 检查是否进行了编辑（对比修改前后）
+        self._feedback_data.user_edited = (edited_ai_result != self._result_str)
+        self._feedback_data.original_result = self._result_str
+        self._feedback_data.edited_result = edited_ai_result
         self._feedback_data.notes = self._notes_edit.toPlainText()
+        
+        # 问题标签将由 AI 自动标注，这里先清空
+        self._feedback_data.problem_tags = []
         
         # 保存到数据库
         self._collector.save_feedback(self._feedback_data)

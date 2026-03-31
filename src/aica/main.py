@@ -17,6 +17,7 @@ from aica.prompts import PromptManager
 from aica.result_dialog import ResultDialog
 from aica.feedback_panel import FeedbackPanel
 from aica.feedback import FeedbackData
+from aica.prompt_optimizer import PromptOptimizer
 
 
 def _setup_exception_handler() -> None:
@@ -158,12 +159,56 @@ def main() -> None:
             """用户点击不保存，打开反馈面板"""
             result_dialog.close()
             
-            # 更新反馈数据的修改内容
+            # 记录编辑信息和截图
+            feedback_data.original_result = str(result)  # 原始AI输出
+            feedback_data.edited_result = result_str  # 用户可能进行的编辑
+            feedback_data.user_edited = (str(result) != result_str)  # 标记是否进行了编辑
+            feedback_data.image_base64 = current_worker._image_base64  # 保存截图
+            
+            # 更新反馈数据的修正内容
             feedback_data.correction = {"raw": result_str}
             
             def on_save_feedback(fb_data):
                 """反馈已保存"""
                 QMessageBox.information(None, "感谢反馈", "您的反馈已保存，将帮助我们改进识别准确率")
+                
+                # 创建优化器进行分析和优化
+                try:
+                    from aica.feedback import FeedbackCollector, FeedbackAnalyzer
+                    from aica.prompts import PromptManager
+                    
+                    collector = FeedbackCollector()
+                    analyzer = FeedbackAnalyzer(collector)
+                    optimizer = PromptOptimizer(
+                        config.api_key,
+                        config.model,
+                        config.api_base_url,
+                        collector,
+                        analyzer
+                    )
+                    
+                    # 分析单条反馈（包含图片）
+                    if fb_data.user_edited and fb_data.feedback_status != "correct":
+                        optimizer.analyze_feedback(fb_data, config.timeout_seconds)
+                    
+                    # 每次提交反馈后都检查该场景是否达到改进阈值
+                    prompt_manager = PromptManager()
+                    if optimizer.check_feedback_threshold(fb_data.scenario, prompt_manager):
+                        # 该场景反馈数达到增量阈值，自动改进提示词
+                        success = optimizer.apply_style_to_prompt(
+                            fb_data.scenario, 
+                            prompts_module=prompt_manager
+                        )
+                        
+                        if success:
+                            QMessageBox.information(
+                                None, 
+                                "提示词已自动优化",
+                                f"✅ 场景'{fb_data.scenario}'的提示词已根据你的风格偏好自动更新！\n\n后续的生成结果会更符合你的要求。"
+                            )
+                except Exception as e:
+                    print(f"反馈分析失败: {e}")
+                
                 overlay.hide_overlay()
                 toolbar.hide()
             

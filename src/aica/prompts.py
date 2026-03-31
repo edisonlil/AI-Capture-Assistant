@@ -10,6 +10,8 @@ class PromptTemplate:
     """单个提示词模板"""
     system: str  # 系统提示
     user: str    # 用户提示
+    version: str = "v1.0"  # 版本号
+    last_improved_feedback_count: int = 0  # 上次改进时的反馈数，用于增量优化
 
 
 @dataclass
@@ -50,7 +52,8 @@ class PromptManager:
             for name, template_data in data.get("scenarios", {}).items():
                 scenarios[name] = PromptTemplate(
                     system=template_data.get("system", ""),
-                    user=template_data.get("user", "")
+                    user=template_data.get("user", ""),
+                    version=template_data.get("version", "v1.0")
                 )
             
             return PromptsConfig(
@@ -157,3 +160,110 @@ class PromptManager:
     def is_scenario_exists(self, name: str) -> bool:
         """检查场景是否存在"""
         return name in self._config.scenarios
+    
+    def increment_version(self, scenario: str) -> Optional[str]:
+        """提升场景的版本号
+        
+        Args:
+            scenario: 场景名称
+            
+        Returns:
+            新的版本号，如果失败返回None
+        """
+        if scenario not in self._config.scenarios:
+            return None
+        
+        template = self._config.scenarios[scenario]
+        
+        # 解析版本号（如 v1.0 -> v1.1）
+        try:
+            version_str = template.version.lstrip('v')
+            parts = version_str.split('.')
+            
+            # 提升小版本号
+            if len(parts) >= 2:
+                parts[-1] = str(int(parts[-1]) + 1)
+            else:
+                parts.append('1')
+            
+            new_version = 'v' + '.'.join(parts)
+            template.version = new_version
+            self.save()
+            return new_version
+        except Exception as e:
+            print(f"版本号提升失败: {e}")
+            return None
+    
+    def save_version_history(self, scenario: str, reason: str = "") -> bool:
+        """保存当前版本到历史记录
+        
+        Args:
+            scenario: 场景名称
+            reason: 保存原因（如"基于反馈优化"）
+            
+        Returns:
+            是否保存成功
+        """
+        if scenario not in self._config.scenarios:
+            return False
+        
+        try:
+            import json
+            from datetime import datetime
+            
+            history_dir = os.path.join(os.path.dirname(self._path), "prompt_history")
+            os.makedirs(history_dir, exist_ok=True)
+            
+            template = self._config.scenarios[scenario]
+            history_file = os.path.join(
+                history_dir, 
+                f"{scenario}_{template.version}.json"
+            )
+            
+            history_data = {
+                "scenario": scenario,
+                "version": template.version,
+                "timestamp": datetime.now().isoformat(),
+                "reason": reason,
+                "system": template.system,
+                "user": template.user
+            }
+            
+            with open(history_file, 'w', encoding='utf-8') as f:
+                json.dump(history_data, f, ensure_ascii=False, indent=2)
+            
+            return True
+        except Exception as e:
+            print(f"保存版本历史失败: {e}")
+            return False
+    
+    def get_version_history(self, scenario: str) -> list:
+        """获取场景的版本历史
+        
+        Args:
+            scenario: 场景名称
+            
+        Returns:
+            版本历史列表
+        """
+        try:
+            import json
+            history_dir = os.path.join(os.path.dirname(self._path), "prompt_history")
+            
+            if not os.path.exists(history_dir):
+                return []
+            
+            history_files = [
+                f for f in os.listdir(history_dir)
+                if f.startswith(scenario + "_")
+            ]
+            
+            histories = []
+            for filename in sorted(history_files, reverse=True):
+                with open(os.path.join(history_dir, filename), 'r', encoding='utf-8') as f:
+                    histories.append(json.load(f))
+            
+            return histories
+        except Exception as e:
+            print(f"读取版本历史失败: {e}")
+            return []

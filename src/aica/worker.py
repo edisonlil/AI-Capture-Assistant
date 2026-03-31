@@ -27,6 +27,7 @@ class AIWorker(QThread):
                  parent=None):
         super().__init__(parent)
         self._image = image
+        self._image_base64 = self._pixmap_to_base64(image)  # 保存截图的Base64
         self._api_key = api_key
         self._model = model
         self._api_url = api_url
@@ -75,6 +76,11 @@ class AIWorker(QThread):
         pixmap.save(buf, "PNG")
         buf.close()
         return bytes(byte_array)
+    
+    def _pixmap_to_base64(self, pixmap: QPixmap) -> str:
+        """将 QPixmap 转为 Base64 编码的字符串。"""
+        img_bytes = self._pixmap_to_bytes(pixmap)
+        return base64.b64encode(img_bytes).decode("utf-8")
 
     def _call_api(self, b64_image: str) -> str:
         """调用 SiliconFlow API，返回原始响应文本。"""
