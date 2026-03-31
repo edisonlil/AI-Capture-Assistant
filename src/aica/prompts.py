@@ -53,7 +53,8 @@ class PromptManager:
                 scenarios[name] = PromptTemplate(
                     system=template_data.get("system", ""),
                     user=template_data.get("user", ""),
-                    version=template_data.get("version", "v1.0")
+                    version=template_data.get("version", "v1.0"),
+                    last_improved_feedback_count=template_data.get("last_improved_feedback_count", 0),
                 )
             
             return PromptsConfig(
