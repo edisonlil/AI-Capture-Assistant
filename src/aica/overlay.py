@@ -5,7 +5,7 @@ from math import atan2, cos, sin
 
 from PyQt6.QtCore import QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap, QPolygon, QScreen
-from PyQt6.QtWidgets import QInputDialog, QWidget
+from PyQt6.QtWidgets import QLineEdit, QWidget
 
 
 def normalize_rect(p1: QPoint, p2: QPoint) -> QRect:
@@ -37,6 +37,22 @@ class TextAnnotation:
 class ArrowAnnotation:
     start: QPoint
     end: QPoint
+
+
+class InlineTextEdit(QLineEdit):
+    commit_requested = pyqtSignal()
+    cancel_requested = pyqtSignal()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.commit_requested.emit()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancel_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class OverlayWindow(QWidget):
@@ -74,6 +90,29 @@ class OverlayWindow(QWidget):
         self._texts: list[TextAnnotation] = []
         self._arrows: list[ArrowAnnotation] = []
         self._history: list[tuple[str, object]] = []
+        self._text_editor_origin: QPoint | None = None
+        self._text_editor = InlineTextEdit(self)
+        self._text_editor.hide()
+        self._text_editor.setPlaceholderText("输入文字")
+        self._text_editor.setFrame(False)
+        self._text_editor.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+        self._text_editor.setStyleSheet(
+            """
+            QLineEdit {
+                color: #ffffff;
+                background-color: rgba(239, 68, 68, 220);
+                border: 2px solid rgba(255, 255, 255, 0.75);
+                border-radius: 8px;
+                padding: 5px 8px;
+                selection-background-color: rgba(255, 255, 255, 0.28);
+                font: 12px 'Segoe UI Variable Text', 'Microsoft YaHei UI';
+            }
+            """
+        )
+        self._text_editor.commit_requested.connect(self._commit_pending_text_annotation)
+        self._text_editor.cancel_requested.connect(self._cancel_pending_text_annotation)
+        self._text_editor.editingFinished.connect(self._on_text_editor_editing_finished)
+        self._text_editor.textChanged.connect(self._resize_text_editor)
 
     def screen_geometry(self) -> QRect:
         return self._screen.geometry()
@@ -129,10 +168,15 @@ class OverlayWindow(QWidget):
     def set_edit_mode(self, mode: str) -> None:
         if mode not in self._EDIT_MODES:
             return
+        if self._edit_mode == "text" and mode != "text":
+            self._commit_pending_text_annotation()
         self._edit_mode = mode
         self._update_hover_cursor()
 
     def undo_last_annotation(self) -> None:
+        if self._text_editor.isVisible():
+            self._cancel_pending_text_annotation()
+            return
         if not self._history:
             return
         kind, _payload = self._history.pop()
@@ -145,6 +189,7 @@ class OverlayWindow(QWidget):
         self.update()
 
     def clear_annotations(self) -> None:
+        self._cancel_pending_text_annotation()
         self._rects.clear()
         self._texts.clear()
         self._arrows.clear()
@@ -161,6 +206,7 @@ class OverlayWindow(QWidget):
         return self._selection_rect.translated(self.geometry().topLeft())
 
     def export_selection_pixmap(self) -> QPixmap:
+        self._commit_pending_text_annotation()
         cropped = self._crop_selection_pixmap()
         if cropped is None:
             return QPixmap()
@@ -191,6 +237,7 @@ class OverlayWindow(QWidget):
         self._texts.clear()
         self._arrows.clear()
         self._history.clear()
+        self._cancel_pending_text_annotation()
 
     def _current_rect(self) -> QRect | None:
         if self._start is None or self._end is None:
@@ -295,12 +342,7 @@ class OverlayWindow(QWidget):
             return
 
         if self._edit_mode == "text":
-            text, ok = QInputDialog.getText(self, "文字标注", "输入标注内容")
-            if ok and text.strip():
-                annotation = TextAnnotation(self._selection_local_point(event.pos()), text.strip())
-                self._texts.append(annotation)
-                self._history.append(("text", annotation))
-                self.update()
+            self._start_inline_text_edit(self._selection_local_point(event.pos()))
             event.accept()
             return
 
@@ -400,11 +442,85 @@ class OverlayWindow(QWidget):
         event.accept()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self._text_editor.isVisible() and event.key() == Qt.Key.Key_Escape:
+            self._cancel_pending_text_annotation()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape:
             self.cancelled.emit()
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def _start_inline_text_edit(self, local_point: QPoint) -> None:
+        if self._selection_rect is None:
+            return
+
+        self._commit_pending_text_annotation()
+
+        editor_height = self._text_editor.sizeHint().height()
+        available_width = max(48, self._selection_rect.width() - 8)
+        min_width = min(max(120, self._text_editor.fontMetrics().horizontalAdvance("输入文字") + 28), available_width)
+        origin_x = min(max(local_point.x(), 4), max(4, self._selection_rect.width() - min_width - 4))
+        origin_y = min(max(local_point.y(), 4), max(4, self._selection_rect.height() - editor_height - 4))
+        self._text_editor_origin = QPoint(origin_x, origin_y)
+
+        self._text_editor.clear()
+        self._resize_text_editor()
+        self._text_editor.show()
+        self._text_editor.raise_()
+        self._text_editor.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    def _resize_text_editor(self) -> None:
+        if self._selection_rect is None or self._text_editor_origin is None:
+            return
+
+        font_metrics = self._text_editor.fontMetrics()
+        base_width = font_metrics.horizontalAdvance(self._text_editor.text() or self._text_editor.placeholderText() or "输入文字") + 28
+        available_width = max(48, self._selection_rect.width() - 8)
+        min_width = min(max(120, font_metrics.horizontalAdvance("输入文字") + 28), available_width)
+        max_width = max(min_width, self._selection_rect.width() - self._text_editor_origin.x() - 4)
+        width = min(max(base_width, min_width), max_width)
+        height = self._text_editor.sizeHint().height()
+        top_left = self._selection_rect.topLeft() + self._text_editor_origin
+        self._text_editor.setGeometry(top_left.x(), top_left.y(), width, height)
+
+    def _on_text_editor_editing_finished(self) -> None:
+        if self._text_editor.isVisible():
+            self._commit_pending_text_annotation()
+
+    def _commit_pending_text_annotation(self) -> None:
+        if not self._text_editor.isVisible() or self._text_editor_origin is None:
+            return
+
+        text = self._text_editor.text().strip()
+        origin = QPoint(self._text_editor_origin)
+        self._text_editor.blockSignals(True)
+        self._text_editor.hide()
+        self._text_editor.clear()
+        self._text_editor.blockSignals(False)
+        self._text_editor_origin = None
+
+        if text:
+            annotation = TextAnnotation(origin, text)
+            self._texts.append(annotation)
+            self._history.append(("text", annotation))
+
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.update()
+
+    def _cancel_pending_text_annotation(self) -> None:
+        if not self._text_editor.isVisible():
+            self._text_editor_origin = None
+            return
+
+        self._text_editor.blockSignals(True)
+        self._text_editor.hide()
+        self._text_editor.clear()
+        self._text_editor.blockSignals(False)
+        self._text_editor_origin = None
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.update()
 
     def _current_annotation_rect(self) -> QRect:
         if self._start is None or self._end is None:
