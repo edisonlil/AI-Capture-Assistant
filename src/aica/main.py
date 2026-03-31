@@ -6,7 +6,7 @@ import traceback
 from datetime import datetime
 
 from PyQt6.QtCore import QRect, QTimer
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from aica.config import ConfigManager
 from aica.hotkey import HotkeyManager
@@ -58,7 +58,7 @@ def main() -> None:
     config_mgr = ConfigManager()
     prompt_mgr = PromptManager()
     hotkey_mgr = HotkeyManager()
-    overlay = OverlayWindow()
+    overlays = [OverlayWindow(screen) for screen in app.screens()]
     toolbar = FloatingToolbar()
     
     # 初始化工具栏的场景列表
@@ -67,58 +67,70 @@ def main() -> None:
 
     # 保存当前选区和截图，供后续操作使用
     current_selection: QRect | None = None
+    current_capture = None
     current_worker: AIWorker | None = None
+    capture_locked = False
+
+    def _show_overlays() -> None:
+        for current_overlay in overlays:
+            current_overlay.show_overlay()
+
+    def _hide_overlays() -> None:
+        for current_overlay in overlays:
+            current_overlay.hide_overlay()
 
     def _on_hotkey() -> None:
         """Alt+A 切换：Overlay 已显示则关闭，否则先隐藏 toolbar 再打开。"""
-        if overlay.isVisible():
-            overlay.hide_overlay()
+        nonlocal capture_locked
+        if capture_locked or toolbar.is_loading():
+            return
+
+        if any(current_overlay.isVisible() for current_overlay in overlays):
+            _hide_overlays()
             toolbar.hide()
         else:
             toolbar.hide()
-            QTimer.singleShot(50, overlay.show_overlay)
+            QTimer.singleShot(50, _show_overlays)
 
-    def _on_selection_complete(rect: QRect) -> None:
+    def _on_selection_complete(rect: QRect, cropped) -> None:
         """选区完成：保存选区，显示 toolbar。"""
-        nonlocal current_selection
+        nonlocal current_selection, current_capture
+        selected_overlay = app.sender()
+        for current_overlay in overlays:
+            if current_overlay is selected_overlay:
+                current_overlay.lock_selection()
+                current_overlay.raise_()
+            else:
+                current_overlay.hide_overlay()
         current_selection = rect
+        current_capture = cropped
         toolbar.show_at(rect)
 
     def _on_summarize() -> None:
         """智能总结：启动 AIWorker。"""
-        nonlocal current_worker
+        nonlocal current_worker, current_capture, capture_locked
         print(f"[DEBUG] _on_summarize called, current_selection={current_selection}")
-        if current_selection is None:
+        if current_selection is None or current_capture is None or capture_locked:
             return
         
+        capture_locked = True
+
         # 先隐藏 overlay 和 toolbar，避免弹窗被遮挡
-        overlay.hide_overlay()
+        _hide_overlays()
         toolbar.hide()
         
         config = config_mgr.load()
         if not config.api_key:
+            capture_locked = False
             QMessageBox.warning(None, "配置错误", "请先在 ~/.aica/config.json 中配置 api_key")
             return
         
-        # 使用 overlay 的背景图片直接裁剪（坐标已经对齐）
-        bg_pixmap = overlay.get_background_pixmap()
-        if bg_pixmap is None:
+        if current_capture is None:
+            capture_locked = False
             QMessageBox.warning(None, "错误", "无法获取截图")
             return
-        
-        # 检查是否需要 DPI 缩放
-        dpr = bg_pixmap.devicePixelRatio()
-        if dpr != 1.0:
-            # 需要根据 DPI 比例调整坐标
-            scaled_rect = QRect(
-                int(current_selection.x() * dpr),
-                int(current_selection.y() * dpr),
-                int(current_selection.width() * dpr),
-                int(current_selection.height() * dpr)
-            )
-            cropped = bg_pixmap.copy(scaled_rect)
-        else:
-            cropped = bg_pixmap.copy(current_selection)
+
+        cropped = current_capture
         
         # 启动 worker，传递 prompt_mgr 和 scenario
         toolbar.set_loading(True)
@@ -138,13 +150,17 @@ def main() -> None:
 
     def _on_cancel() -> None:
         """取消：关闭 overlay 和 toolbar。"""
-        overlay.hide_overlay()
+        nonlocal current_selection, current_capture
+        _hide_overlays()
+        current_selection = None
+        current_capture = None
         toolbar.hide()
 
     def _on_ai_finished(result) -> None:
         """AI 成功：打开结果对话框，由用户决定保存或反馈。"""
         import pyperclip
-        
+        nonlocal capture_locked
+
         toolbar.set_loading(False)
         
         # 创建结果对话框
@@ -152,7 +168,7 @@ def main() -> None:
             """用户点击保存"""
             pyperclip.copy(result_str)
             QMessageBox.information(None, "完成", "结果已复制到剪贴板")
-            overlay.hide_overlay()
+            _hide_overlays()
             toolbar.hide()
         
         def on_feedback(result_str, feedback_data):
@@ -209,7 +225,7 @@ def main() -> None:
                 except Exception as e:
                     print(f"反馈分析失败: {e}")
                 
-                overlay.hide_overlay()
+                _hide_overlays()
                 toolbar.hide()
             
             feedback_panel = FeedbackPanel(
@@ -232,19 +248,24 @@ def main() -> None:
             parent=None
         )
         result_dialog.exec()
+        capture_locked = False
 
     def _on_ai_error(msg: str) -> None:
         """AI 错误：显示错误对话框。"""
+        nonlocal capture_locked
         toolbar.set_loading(False)
+        capture_locked = False
         QMessageBox.critical(None, "错误", msg)
 
     def _on_ai_parse_error(raw_text: str) -> None:
         """AI 解析失败：将原始文本写入剪贴板。"""
         import pyperclip
+        nonlocal capture_locked
         pyperclip.copy(raw_text)
         toolbar.set_loading(False)
+        capture_locked = False
         QMessageBox.warning(None, "格式异常", "AI 返回格式异常，已将原始内容写入剪贴板")
-        overlay.hide_overlay()
+        _hide_overlays()
         toolbar.hide()
 
     def _on_scenario_changed(scenario_name: str) -> None:
@@ -254,7 +275,9 @@ def main() -> None:
 
     # 信号连接
     hotkey_mgr.hotkey_triggered.connect(_on_hotkey)
-    overlay.selection_complete.connect(_on_selection_complete)
+    for current_overlay in overlays:
+        current_overlay.selection_complete.connect(_on_selection_complete)
+        current_overlay.cancelled.connect(_on_cancel)
     toolbar.summarize_clicked.connect(_on_summarize)
     toolbar.cancel_clicked.connect(_on_cancel)
     toolbar.scenario_changed.connect(_on_scenario_changed)
