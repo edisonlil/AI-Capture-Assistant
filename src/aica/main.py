@@ -1,4 +1,6 @@
 """AICA entrypoint: initialize app and connect the main workflow."""
+from __future__ import annotations
+
 import ctypes
 import os
 import sys
@@ -9,6 +11,7 @@ from PyQt6.QtCore import QRect, QTimer
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
+from aica.api_key_dialog import ApiKeyDialog
 from aica.config import ConfigManager
 from aica.feedback import FeedbackData
 from aica.feedback_panel import FeedbackPanel
@@ -16,6 +19,7 @@ from aica.hotkey import HotkeyManager
 from aica.overlay import OverlayWindow
 from aica.prompts import PromptManager
 from aica.result_dialog import ResultDialog
+from aica.single_instance import SingleInstanceGuard, show_already_running_message
 from aica.toolbar import FloatingToolbar
 from aica.worker import AIWorker, FeedbackOptimizeWorker, MultiCaptureAIWorker
 
@@ -42,6 +46,11 @@ def _setup_exception_handler() -> None:
 
 
 def main() -> None:
+    instance_guard = SingleInstanceGuard()
+    if not instance_guard.acquire():
+        show_already_running_message()
+        return
+
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
@@ -258,6 +267,18 @@ def main() -> None:
             scenario=toolbar.get_current_scenario(),
         )
 
+    def _ensure_api_key_configured():
+        config = config_mgr.load()
+        if config.api_key:
+            return config
+
+        dialog = ApiKeyDialog(config_mgr)
+        if dialog.exec():
+            saved_config = dialog.get_saved_config()
+            if saved_config is not None and saved_config.api_key:
+                return saved_config
+        return None
+
     def _on_summarize() -> None:
         nonlocal current_worker, capture_locked
         print(f"[DEBUG] _on_summarize called, current_selection={current_selection}, session_count={len(capture_session)}")
@@ -272,10 +293,9 @@ def main() -> None:
         _hide_overlays(reset=False, preserve_active=True)
         toolbar.hide()
 
-        config = config_mgr.load()
-        if not config.api_key:
+        config = _ensure_api_key_configured()
+        if config is None:
             capture_locked = False
-            QMessageBox.warning(None, "配置错误", "请先在 ~/.aica/config.json 中配置 api_key")
             _restore_toolbar_for_current_capture()
             return
 
@@ -411,8 +431,12 @@ def main() -> None:
     toolbar.undo_clicked.connect(_on_undo_annotation)
     toolbar.clear_annotations_clicked.connect(_on_clear_annotations)
 
-    hotkey_mgr.start()
-    sys.exit(app.exec())
+    try:
+        hotkey_mgr.start()
+        sys.exit(app.exec())
+    finally:
+        hotkey_mgr.stop()
+        instance_guard.release()
 
 
 if __name__ == "__main__":
