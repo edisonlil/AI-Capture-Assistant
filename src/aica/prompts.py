@@ -113,18 +113,23 @@ class PromptManager:
         self._config.scenarios[name] = template
         self.save()
 
-    def update_scenario(self, name: str, template: PromptTemplate) -> bool:
+    def update_scenario(self, name: str, template: PromptTemplate, reason: str = "") -> bool:
         """更新场景提示词
         
         Args:
             name: 场景名称
             template: 新的提示词模板
+            reason: 更新原因，会写入历史版本
             
         Returns:
             True 如果更新成功，False 如果场景不存在
         """
         if name not in self._config.scenarios:
             return False
+
+        # 更新前先归档旧版本，避免历史版本被覆盖
+        self.save_version_history(name, reason=reason or "更新前自动归档")
+
         self._config.scenarios[name] = template
         self.save()
         return True
@@ -226,7 +231,8 @@ class PromptManager:
                 "timestamp": datetime.now().isoformat(),
                 "reason": reason,
                 "system": template.system,
-                "user": template.user
+                "user": template.user,
+                "last_improved_feedback_count": template.last_improved_feedback_count,
             }
             
             with open(history_file, 'w', encoding='utf-8') as f:

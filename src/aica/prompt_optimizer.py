@@ -72,9 +72,9 @@ class PromptOptimizer:
         # 获取该场景的所有反馈
         feedback_list = self._collector.load_feedback_by_scenario(scenario)
         
-        # 只看用户实际编辑过的反馈
-        edited_feedbacks = [f for f in feedback_list if f.user_edited]
-        current_feedback_count = len(edited_feedbacks)
+        # 统一统计可用于改进的反馈，而不只依赖用户是否修改了输出文本
+        actionable_feedbacks = self._get_actionable_feedbacks(feedback_list)
+        current_feedback_count = len(actionable_feedbacks)
         
         # 反馈数不足
         if current_feedback_count < self.FEEDBACK_THRESHOLD:
@@ -82,8 +82,8 @@ class PromptOptimizer:
         
         try:
             # 1. 提取用户风格规律
-            style_prompt = self._build_style_analysis_prompt(scenario, edited_feedbacks)
-            example_feedback = edited_feedbacks[0] if edited_feedbacks else None
+            style_prompt = self._build_style_analysis_prompt(scenario, actionable_feedbacks)
+            example_feedback = actionable_feedbacks[0] if actionable_feedbacks else None
             style_patterns = self._call_analysis_api(style_prompt, example_feedback)
             
             # 2. 根据规律改进提示词
@@ -97,7 +97,7 @@ class PromptOptimizer:
                     current_prompt_text = ""
                 
                 improvement_prompt = self._build_improvement_from_style(
-                    scenario, current_prompt_text, style_patterns, edited_feedbacks
+                    scenario, current_prompt_text, style_patterns, actionable_feedbacks
                 )
                 improved_prompt = self._call_analysis_api(improvement_prompt)
                 
@@ -111,7 +111,11 @@ class PromptOptimizer:
                 )
                 
                 # 4. 保存新版本
-                prompts_module.update_scenario(scenario, new_template)
+                prompts_module.update_scenario(
+                    scenario,
+                    new_template,
+                    reason=f"基于 {current_feedback_count} 条有效反馈自动优化"
+                )
                 
                 print(f"✅ 场景'{scenario}'的提示词已自动更新（第{current_feedback_count}条反馈时触发）")
                 return True
@@ -123,6 +127,20 @@ class PromptOptimizer:
             print(f"自动优化提示词失败: {e}")
             return False
     
+    def _get_actionable_feedbacks(self, feedback_list: List[FeedbackData]) -> List[FeedbackData]:
+        """筛选可用于优化提示词的反馈。"""
+        actionable_feedbacks: List[FeedbackData] = []
+
+        for fb in feedback_list:
+            has_meaningful_notes = bool((fb.notes or "").strip())
+            has_correction = bool(fb.correction)
+            is_negative_feedback = fb.feedback_status in ("incorrect", "partial")
+
+            if fb.user_edited or is_negative_feedback or has_meaningful_notes or has_correction:
+                actionable_feedbacks.append(fb)
+
+        return actionable_feedbacks
+
     def _increment_version(self, version: str) -> str:
         """版本号递增，如 v1.0 -> v1.1
         
@@ -231,7 +249,8 @@ class PromptOptimizer:
         """构建分析提示"""
         # 如果有图片，在提示中引用
         image_ref = ""
-        if feedback.image_base64:
+        image_base64 = self._collector.get_feedback_image_base64(feedback)
+        if image_base64:
             image_ref = """
 【原始截图】 (已上传)
 
@@ -299,10 +318,11 @@ AI输出:
         content = [{"type": "text", "text": prompt}]
         
         # 如果有图片，添加到消息中
-        if feedback and feedback.image_base64:
+        image_base64 = self._collector.get_feedback_image_base64(feedback) if feedback else ""
+        if image_base64:
             content.append({
                 "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{feedback.image_base64}"}
+                "image_url": {"url": f"data:image/png;base64,{image_base64}"}
             })
         
         payload = {
@@ -345,9 +365,9 @@ AI输出:
         """
         feedback_list = self._collector.load_feedback_by_scenario(scenario)
         
-        # 只统计用户实际编辑过的反馈
-        current_count = sum(1 for fb in feedback_list if fb.user_edited)
-        print(f"[检查改进] 场景'{scenario}': 当前反馈数={current_count}")
+        actionable_feedbacks = self._get_actionable_feedbacks(feedback_list)
+        current_count = len(actionable_feedbacks)
+        print(f"[检查改进] 场景'{scenario}': 当前有效反馈数={current_count} (总反馈={len(feedback_list)})")
         
         # 如果没有提供prompts_manager，使用简单的阈值判断
         if prompts_manager is None:
