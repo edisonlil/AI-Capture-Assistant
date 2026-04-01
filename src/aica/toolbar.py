@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -26,10 +25,10 @@ class FloatingToolbar(QWidget):
 
     _LOADING_FRAMES = ["分析中", "分析中.", "分析中..", "分析中..."]
     _EDIT_MODE_ITEMS = (
-        ("移动", "move"),
-        ("方框", "rect"),
-        ("箭头", "arrow"),
-        ("文字", "text"),
+        ("移", "move", "移动选区"),
+        ("框", "rect", "矩形标注"),
+        ("箭", "arrow", "箭头标注"),
+        ("字", "text", "文字标注"),
     )
 
     def __init__(self, parent=None):
@@ -48,7 +47,7 @@ class FloatingToolbar(QWidget):
         self._apply_style()
         self.set_single_capture_mode()
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -61,248 +60,229 @@ class FloatingToolbar(QWidget):
 
         self._surface = QFrame()
         self._surface.setObjectName("toolbarSurface")
-        surface_layout = QVBoxLayout(self._surface)
-        surface_layout.setContentsMargins(10, 8, 10, 8)
-        surface_layout.setSpacing(8)
-
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.setSpacing(8)
+        surface_layout = QHBoxLayout(self._surface)
+        surface_layout.setContentsMargins(8, 6, 8, 6)
+        surface_layout.setSpacing(6)
 
         self._status_label = QLabel("")
         self._status_label.setObjectName("statusLabel")
         self._status_label.hide()
-        top_row.addWidget(self._status_label)
-
-        self._scene_label = QLabel("场景")
-        self._scene_label.setObjectName("toolbarLabel")
-        top_row.addWidget(self._scene_label)
+        surface_layout.addWidget(self._status_label)
 
         self._scenario_combo = QComboBox()
         self._scenario_combo.setObjectName("scenarioCombo")
+        self._scenario_combo.setMinimumWidth(118)
+        self._scenario_combo.setMaximumWidth(136)
         self._scenario_combo.currentTextChanged.connect(self._on_scenario_changed)
-        self._scenario_combo.setMinimumWidth(132)
-        self._scenario_combo.setMaximumWidth(170)
-        top_row.addWidget(self._scenario_combo)
+        self._scenario_combo.setToolTip("选择分析场景")
+        surface_layout.addWidget(self._scenario_combo)
 
-        self._btn_summarize = QPushButton("智能总结")
+        self._btn_summarize = QPushButton("分析")
         self._btn_summarize.setObjectName("primaryButton")
+        self._btn_summarize.setToolTip("分析当前截图内容")
         self._btn_summarize.clicked.connect(self.summarize_clicked)
-        top_row.addWidget(self._btn_summarize)
+        surface_layout.addWidget(self._btn_summarize)
 
-        self._btn_continue = QPushButton("继续截图")
+        self._btn_continue = QPushButton("继续")
         self._btn_continue.setObjectName("secondaryButton")
+        self._btn_continue.setToolTip("保留当前内容并继续添加截图")
         self._btn_continue.clicked.connect(self.continue_capture_clicked)
-        top_row.addWidget(self._btn_continue)
+        surface_layout.addWidget(self._btn_continue)
 
-        self._btn_copy = QPushButton("复制截图")
-        self._btn_copy.setObjectName("secondaryButton")
-        self._btn_copy.clicked.connect(self.copy_clicked)
-        top_row.addWidget(self._btn_copy)
-
-        self._btn_cancel = QPushButton("取消")
-        self._btn_cancel.setObjectName("ghostButton")
-        self._btn_cancel.clicked.connect(self.cancel_clicked)
-        top_row.addWidget(self._btn_cancel)
-
-        surface_layout.addLayout(top_row)
-
-        bottom_row = QHBoxLayout()
-        bottom_row.setContentsMargins(0, 0, 0, 0)
-        bottom_row.setSpacing(6)
-
-        self._edit_label = QLabel("编辑")
-        self._edit_label.setObjectName("toolbarLabel")
-        bottom_row.addWidget(self._edit_label)
+        surface_layout.addWidget(self._create_separator())
 
         self._edit_group = QButtonGroup(self)
         self._edit_group.setExclusive(True)
-        for label, mode in self._EDIT_MODE_ITEMS:
+        for label, mode, tooltip in self._EDIT_MODE_ITEMS:
             button = QPushButton(label)
             button.setObjectName("modeButton")
             button.setCheckable(True)
-            button.clicked.connect(lambda checked, current_mode=mode: self._on_edit_mode_clicked(current_mode, checked))
+            button.setToolTip(tooltip)
+            button.clicked.connect(
+                lambda checked, current_mode=mode: self._on_edit_mode_clicked(current_mode, checked)
+            )
             self._edit_group.addButton(button)
             self._edit_buttons[mode] = button
-            bottom_row.addWidget(button)
+            surface_layout.addWidget(button)
+
+        surface_layout.addWidget(self._create_separator())
+
+        self._btn_copy = QPushButton("复制")
+        self._btn_copy.setObjectName("ghostButton")
+        self._btn_copy.setToolTip("复制当前截图到剪贴板")
+        self._btn_copy.clicked.connect(self.copy_clicked)
+        surface_layout.addWidget(self._btn_copy)
 
         self._btn_undo = QPushButton("撤销")
         self._btn_undo.setObjectName("ghostButton")
+        self._btn_undo.setToolTip("撤销上一步标注")
         self._btn_undo.clicked.connect(self.undo_clicked)
-        bottom_row.addWidget(self._btn_undo)
+        surface_layout.addWidget(self._btn_undo)
 
         self._btn_clear = QPushButton("清空")
         self._btn_clear.setObjectName("ghostButton")
+        self._btn_clear.setToolTip("清空所有标注")
         self._btn_clear.clicked.connect(self.clear_annotations_clicked)
-        bottom_row.addWidget(self._btn_clear)
+        surface_layout.addWidget(self._btn_clear)
 
-        self._hint_label = QLabel("拖动可移动选区，切换工具后可直接在截图区域画框、画箭头或输入文字")
-        self._hint_label.setObjectName("hintLabel")
-        self._hint_label.setWordWrap(True)
-        self._hint_label.setMaximumWidth(320)
-        bottom_row.addWidget(self._hint_label, 1)
+        self._btn_cancel = QPushButton("取消")
+        self._btn_cancel.setObjectName("ghostButton")
+        self._btn_cancel.setToolTip("退出当前截图")
+        self._btn_cancel.clicked.connect(self.cancel_clicked)
+        surface_layout.addWidget(self._btn_cancel)
 
-        surface_layout.addLayout(bottom_row)
         root_layout.addWidget(self._surface)
 
         shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(20)
-        shadow.setOffset(0, 6)
-        shadow.setColor(QColor(7, 10, 18, 110))
+        shadow.setBlurRadius(14)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(15, 23, 42, 42))
         self._surface.setGraphicsEffect(shadow)
 
         self.set_edit_mode("move")
 
-    def _apply_style(self):
+    def _create_separator(self) -> QFrame:
+        separator = QFrame()
+        separator.setObjectName("toolbarSeparator")
+        separator.setFixedWidth(1)
+        separator.setFixedHeight(16)
+        return separator
+
+    def _apply_style(self) -> None:
         self.setStyleSheet(
             """
             QWidget {
                 background: transparent;
-                color: #f6f7fb;
+                color: #111827;
                 font-family: 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
             }
             QFrame#toolbarSurface {
-                background-color: rgba(19, 22, 31, 228);
-                border: 1px solid rgba(136, 149, 176, 72);
-                border-radius: 14px;
+                background-color: rgba(255, 255, 255, 244);
+                border: 1px solid rgba(17, 24, 39, 0.08);
+                border-radius: 10px;
             }
-            QLabel#toolbarLabel {
-                color: rgba(224, 229, 238, 0.88);
-                font-size: 11px;
-                font-weight: 600;
-                padding: 0 2px 0 2px;
+            QFrame#toolbarSeparator {
+                background-color: rgba(17, 24, 39, 0.08);
+                border: none;
             }
             QLabel#statusLabel {
-                color: #dbeafe;
-                background-color: rgba(59, 130, 246, 0.18);
-                border: 1px solid rgba(96, 165, 250, 0.24);
-                border-radius: 9px;
-                padding: 4px 8px;
+                color: #1677ff;
+                background-color: rgba(22, 119, 255, 0.08);
+                border: 1px solid rgba(22, 119, 255, 0.18);
+                border-radius: 7px;
+                padding: 2px 7px;
                 font-size: 10px;
                 font-weight: 700;
             }
-            QLabel#hintLabel {
-                color: rgba(191, 219, 254, 0.82);
-                font-size: 10px;
-                padding-left: 4px;
-            }
             QComboBox#scenarioCombo {
-                background-color: rgba(255, 255, 255, 0.07);
-                color: #f8fafc;
-                border: 1px solid rgba(148, 163, 184, 0.18);
-                border-radius: 10px;
-                padding: 6px 28px 6px 10px;
+                background-color: rgba(255, 255, 255, 0.98);
+                color: #111827;
+                border: 1px solid #e5e7eb;
+                border-radius: 7px;
+                padding: 4px 24px 4px 8px;
                 font-size: 11px;
-                min-height: 16px;
+                min-height: 18px;
             }
             QComboBox#scenarioCombo:hover {
-                border: 1px solid rgba(125, 211, 252, 0.45);
-                background-color: rgba(255, 255, 255, 0.11);
+                border: 1px solid #d0d5dd;
             }
             QComboBox#scenarioCombo:focus {
-                border: 1px solid rgba(125, 211, 252, 0.7);
+                border: 1px solid #1677ff;
             }
             QComboBox#scenarioCombo::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
-                width: 24px;
+                width: 20px;
                 border: none;
             }
             QComboBox#scenarioCombo::down-arrow {
                 image: none;
                 width: 0;
                 height: 0;
-                border-left: 5px solid transparent;
-                border-right: 5px solid transparent;
-                border-top: 6px solid rgba(241, 245, 249, 0.9);
-                margin-right: 8px;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid rgba(17, 24, 39, 0.72);
+                margin-right: 7px;
             }
             QComboBox QAbstractItemView {
-                background-color: rgba(19, 22, 31, 245);
-                color: #f8fafc;
-                border: 1px solid rgba(148, 163, 184, 0.16);
-                border-radius: 12px;
+                background-color: rgba(255, 255, 255, 248);
+                color: #111827;
+                border: 1px solid #e5e7eb;
+                border-radius: 10px;
                 outline: none;
-                padding: 3px;
-                selection-background-color: rgba(56, 189, 248, 0.24);
+                padding: 4px;
+                selection-background-color: rgba(22, 119, 255, 0.24);
             }
             QPushButton {
-                border-radius: 10px;
-                padding: 7px 12px;
-                font-size: 11px;
-                font-weight: 700;
-                min-width: 68px;
-            }
-            QPushButton#modeButton {
-                min-width: 48px;
+                border-radius: 7px;
                 padding: 5px 10px;
-                color: #dff7ff;
-                border: 1px solid rgba(125, 211, 252, 0.18);
-                background-color: rgba(56, 189, 248, 0.08);
-            }
-            QPushButton#modeButton:hover {
-                border: 1px solid rgba(125, 211, 252, 0.36);
-                background-color: rgba(56, 189, 248, 0.14);
-            }
-            QPushButton#modeButton:checked {
-                color: #08111f;
-                border: 1px solid rgba(125, 211, 252, 0.55);
-                background: qlineargradient(
-                    x1: 0, y1: 0, x2: 1, y2: 1,
-                    stop: 0 #a5f3fc,
-                    stop: 0.55 #7dd3fc,
-                    stop: 1 #38bdf8
-                );
+                font-size: 11px;
+                font-weight: 600;
+                min-height: 18px;
             }
             QPushButton#primaryButton {
-                color: #08111f;
-                border: 1px solid rgba(125, 211, 252, 0.55);
-                background: qlineargradient(
-                    x1: 0, y1: 0, x2: 1, y2: 1,
-                    stop: 0 #a5f3fc,
-                    stop: 0.55 #7dd3fc,
-                    stop: 1 #38bdf8
-                );
+                color: #ffffff;
+                background-color: #1677ff;
+                border: 1px solid #1677ff;
+                min-width: 56px;
             }
             QPushButton#primaryButton:hover {
-                background: qlineargradient(
-                    x1: 0, y1: 0, x2: 1, y2: 1,
-                    stop: 0 #cffafe,
-                    stop: 0.55 #93c5fd,
-                    stop: 1 #60a5fa
-                );
+                background-color: #2b85ff;
+                border: 1px solid #2b85ff;
             }
             QPushButton#primaryButton:pressed {
-                background: #38bdf8;
+                background-color: #0e63d6;
+                border: 1px solid #0e63d6;
             }
             QPushButton#secondaryButton {
-                color: #dff7ff;
-                border: 1px solid rgba(125, 211, 252, 0.22);
-                background-color: rgba(56, 189, 248, 0.12);
+                color: #374151;
+                background-color: #f3f4f6;
+                border: 1px solid #e5e7eb;
+                min-width: 52px;
             }
             QPushButton#secondaryButton:hover {
-                background-color: rgba(56, 189, 248, 0.2);
-                border: 1px solid rgba(125, 211, 252, 0.4);
+                background-color: #eceff3;
+                border: 1px solid #d0d5dd;
             }
             QPushButton#secondaryButton:pressed {
-                background-color: rgba(56, 189, 248, 0.26);
+                background-color: #e5e7eb;
+            }
+            QPushButton#modeButton {
+                min-width: 28px;
+                max-width: 28px;
+                min-height: 28px;
+                max-height: 28px;
+                padding: 0;
+                color: #4b5563;
+                background-color: transparent;
+                border: 1px solid transparent;
+            }
+            QPushButton#modeButton:hover {
+                background-color: rgba(17, 24, 39, 0.04);
+                border: 1px solid #e5e7eb;
+            }
+            QPushButton#modeButton:checked {
+                color: #1677ff;
+                background-color: rgba(22, 119, 255, 0.1);
+                border: 1px solid rgba(22, 119, 255, 0.28);
             }
             QPushButton#ghostButton {
-                color: #e5edf7;
-                border: 1px solid rgba(148, 163, 184, 0.18);
-                background-color: rgba(255, 255, 255, 0.07);
+                color: #374151;
+                background-color: transparent;
+                border: 1px solid transparent;
+                min-width: 42px;
             }
             QPushButton#ghostButton:hover {
-                background-color: rgba(255, 255, 255, 0.12);
-                border: 1px solid rgba(148, 163, 184, 0.3);
+                background-color: rgba(17, 24, 39, 0.04);
+                border: 1px solid #e5e7eb;
             }
             QPushButton#ghostButton:pressed {
-                background-color: rgba(255, 255, 255, 0.16);
+                background-color: rgba(17, 24, 39, 0.08);
             }
             QPushButton:disabled {
-                color: rgba(226, 232, 240, 0.55);
-                background-color: rgba(148, 163, 184, 0.18);
-                border: 1px solid rgba(148, 163, 184, 0.08);
+                color: rgba(107, 114, 128, 0.5);
+                background-color: rgba(243, 244, 246, 0.9);
+                border: 1px solid rgba(229, 231, 235, 0.9);
             }
             """
         )
@@ -310,19 +290,19 @@ class FloatingToolbar(QWidget):
     def set_single_capture_mode(self) -> None:
         self._toolbar_mode = "single"
         self._status_label.hide()
-        self._btn_summarize.setText("智能总结")
-        self._btn_continue.setText("继续截图")
-        self._btn_continue.show()
+        self._btn_summarize.setText("分析")
+        self._btn_continue.setText("继续")
+        self._btn_continue.setToolTip("保留当前内容并继续添加截图")
         self._btn_copy.show()
         self.set_edit_mode("move")
 
     def set_multi_capture_mode(self, capture_count: int) -> None:
         self._toolbar_mode = "multi"
-        self._status_label.setText(f"已收集 {capture_count} 张")
+        self._status_label.setText(f"{capture_count} 张")
         self._status_label.show()
-        self._btn_summarize.setText("完成总结")
-        self._btn_continue.setText("添加下一张")
-        self._btn_continue.show()
+        self._btn_summarize.setText("完成")
+        self._btn_continue.setText("继续")
+        self._btn_continue.setToolTip("继续添加下一张截图")
         self._btn_copy.hide()
         self.set_edit_mode("move")
 
@@ -350,7 +330,11 @@ class FloatingToolbar(QWidget):
 
         anchor = rect.bottomRight()
         screen = QApplication.screenAt(anchor) or QApplication.primaryScreen()
-        screen_geo = screen.availableGeometry() if screen else QApplication.primaryScreen().availableGeometry()
+        screen_geo = (
+            screen.availableGeometry()
+            if screen
+            else QApplication.primaryScreen().availableGeometry()
+        )
 
         x = rect.right() - self.width()
         y = rect.bottom() + 10
@@ -419,9 +403,9 @@ class FloatingToolbar(QWidget):
             self._timer.stop()
             self._btn_summarize.setEnabled(True)
             if self._toolbar_mode == "multi":
-                self._btn_summarize.setText("完成总结")
+                self._btn_summarize.setText("完成")
             else:
-                self._btn_summarize.setText("智能总结")
+                self._btn_summarize.setText("分析")
 
     def _on_scenario_changed(self, scenario_name: str) -> None:
         if not self._updating_combo:
@@ -431,6 +415,6 @@ class FloatingToolbar(QWidget):
         if checked and not self._updating_edit_mode:
             self.edit_mode_changed.emit(mode)
 
-    def _tick_loading(self):
+    def _tick_loading(self) -> None:
         self._loading_frame = (self._loading_frame + 1) % len(self._LOADING_FRAMES)
         self._btn_summarize.setText(self._LOADING_FRAMES[self._loading_frame])

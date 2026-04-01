@@ -61,8 +61,16 @@ class OverlayWindow(QWidget):
     selection_complete = pyqtSignal(QRect, object)
     selection_changed = pyqtSignal(QRect)
     cancelled = pyqtSignal()
+
     _MIN_SELECTION_PX = 5
     _EDIT_MODES = {"move", "rect", "arrow", "text"}
+    _TEXT_PLACEHOLDER = "输入文字"
+    _SELECTION_COLOR = QColor(22, 119, 255)
+    _SELECTION_PENDING_COLOR = QColor(144, 202, 249)
+    _SELECTION_MASK_COLOR = QColor(0, 0, 0, 76)
+    _ANNOTATION_COLOR = QColor(255, 77, 79)
+    _HANDLE_FILL_COLOR = QColor(255, 255, 255, 244)
+    _HANDLE_SIZE = 8
 
     def __init__(self, screen: QScreen, parent=None):
         super().__init__(parent)
@@ -93,18 +101,18 @@ class OverlayWindow(QWidget):
         self._text_editor_origin: QPoint | None = None
         self._text_editor = InlineTextEdit(self)
         self._text_editor.hide()
-        self._text_editor.setPlaceholderText("输入文字")
+        self._text_editor.setPlaceholderText(self._TEXT_PLACEHOLDER)
         self._text_editor.setFrame(False)
         self._text_editor.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._text_editor.setStyleSheet(
             """
             QLineEdit {
-                color: #ffffff;
-                background-color: rgba(239, 68, 68, 220);
-                border: 2px solid rgba(255, 255, 255, 0.75);
+                color: #111827;
+                background-color: rgba(255, 255, 255, 242);
+                border: 1px solid rgba(22, 119, 255, 0.72);
                 border-radius: 8px;
                 padding: 5px 8px;
-                selection-background-color: rgba(255, 255, 255, 0.28);
+                selection-background-color: rgba(22, 119, 255, 0.18);
                 font: 12px 'Segoe UI Variable Text', 'Microsoft YaHei UI';
             }
             """
@@ -302,16 +310,9 @@ class OverlayWindow(QWidget):
             painter.drawPixmap(0, 0, self._bg_pixmap)
 
         rect = self._active_rect()
-        shade_color = QColor(0, 0, 0, 88)
-        if rect:
-            painter.fillRect(QRect(0, 0, self.width(), rect.top()), shade_color)
-            painter.fillRect(QRect(0, rect.top(), rect.left(), rect.height()), shade_color)
-            painter.fillRect(QRect(rect.right() + 1, rect.top(), self.width() - rect.right() - 1, rect.height()), shade_color)
-            painter.fillRect(QRect(0, rect.bottom() + 1, self.width(), self.height() - rect.bottom() - 1), shade_color)
-
-            border_color = QColor(56, 189, 248) if self._selection_locked else QColor(125, 211, 252)
-            painter.setPen(QPen(border_color, 2))
-            painter.drawRect(rect)
+        if rect is not None:
+            self._paint_mask(painter, rect)
+            self._paint_selection_frame(painter, rect)
 
             if self._selection_locked:
                 painter.save()
@@ -320,9 +321,80 @@ class OverlayWindow(QWidget):
                 self._paint_annotations(painter)
                 painter.restore()
         else:
-            painter.fillRect(self.rect(), shade_color)
+            painter.fillRect(self.rect(), self._SELECTION_MASK_COLOR)
 
         painter.end()
+
+    def _paint_mask(self, painter: QPainter, rect: QRect) -> None:
+        painter.fillRect(QRect(0, 0, self.width(), rect.top()), self._SELECTION_MASK_COLOR)
+        painter.fillRect(QRect(0, rect.top(), rect.left(), rect.height()), self._SELECTION_MASK_COLOR)
+        painter.fillRect(
+            QRect(rect.right() + 1, rect.top(), self.width() - rect.right() - 1, rect.height()),
+            self._SELECTION_MASK_COLOR,
+        )
+        painter.fillRect(
+            QRect(0, rect.bottom() + 1, self.width(), self.height() - rect.bottom() - 1),
+            self._SELECTION_MASK_COLOR,
+        )
+
+    def _paint_selection_frame(self, painter: QPainter, rect: QRect) -> None:
+        border_color = self._SELECTION_COLOR if self._selection_locked else self._SELECTION_PENDING_COLOR
+        border_pen = QPen(border_color, 2)
+        border_pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        painter.setPen(border_pen)
+        painter.drawRect(rect)
+        self._paint_size_badge(painter, rect)
+        if self._selection_locked:
+            self._paint_selection_handles(painter, rect)
+
+    def _paint_size_badge(self, painter: QPainter, rect: QRect) -> None:
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+
+        label = f"{rect.width()} × {rect.height()}"
+        painter.save()
+        font = painter.font()
+        font.setPointSize(10)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        badge_rect = metrics.boundingRect(label).adjusted(-8, -4, 8, 4)
+        x = min(max(rect.left(), 8), max(8, self.width() - badge_rect.width() - 8))
+        y = rect.top() - badge_rect.height() - 8
+        if y < 8:
+            y = min(rect.top() + 8, self.height() - badge_rect.height() - 8)
+        badge_rect.moveTo(x, y)
+
+        painter.setPen(QPen(QColor(255, 255, 255, 34), 1))
+        painter.setBrush(QColor(17, 24, 39, 224))
+        painter.drawRoundedRect(badge_rect, 6, 6)
+        painter.setPen(QColor(255, 255, 255))
+        painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, label)
+        painter.restore()
+
+    def _paint_selection_handles(self, painter: QPainter, rect: QRect) -> None:
+        if rect.width() < self._HANDLE_SIZE * 2 or rect.height() < self._HANDLE_SIZE * 2:
+            return
+
+        handle_pen = QPen(self._SELECTION_COLOR, 1)
+        painter.save()
+        painter.setPen(handle_pen)
+        painter.setBrush(self._HANDLE_FILL_COLOR)
+        half = self._HANDLE_SIZE // 2
+        corners = (
+            QPoint(rect.left(), rect.top()),
+            QPoint(rect.right(), rect.top()),
+            QPoint(rect.left(), rect.bottom()),
+            QPoint(rect.right(), rect.bottom()),
+        )
+        for point in corners:
+            handle_rect = QRect(
+                point.x() - half,
+                point.y() - half,
+                self._HANDLE_SIZE,
+                self._HANDLE_SIZE,
+            )
+            painter.drawRoundedRect(handle_rect, 3, 3)
+        painter.restore()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
@@ -367,7 +439,11 @@ class OverlayWindow(QWidget):
             return
 
         if self._dragging and self._drag_mode == "move":
-            if self._selection_rect is not None and self._move_start is not None and self._move_origin_rect is not None:
+            if (
+                self._selection_rect is not None
+                and self._move_start is not None
+                and self._move_origin_rect is not None
+            ):
                 delta = event.pos() - self._move_start
                 moved = translate_rect_within_bounds(self._move_origin_rect, delta, self.rect())
                 if moved != self._selection_rect:
@@ -419,7 +495,11 @@ class OverlayWindow(QWidget):
         if self._drag_mode == "annotate":
             self._end = self._selection_local_point(event.pos())
             if self._edit_mode == "arrow":
-                if self._start is not None and self._end is not None and (self._start - self._end).manhattanLength() >= 12:
+                if (
+                    self._start is not None
+                    and self._end is not None
+                    and (self._start - self._end).manhattanLength() >= 12
+                ):
                     annotation = ArrowAnnotation(self._start, self._end)
                     self._arrows.append(annotation)
                     self._history.append(("arrow", annotation))
@@ -460,7 +540,10 @@ class OverlayWindow(QWidget):
 
         editor_height = self._text_editor.sizeHint().height()
         available_width = max(48, self._selection_rect.width() - 8)
-        min_width = min(max(120, self._text_editor.fontMetrics().horizontalAdvance("输入文字") + 28), available_width)
+        min_width = min(
+            max(120, self._text_editor.fontMetrics().horizontalAdvance(self._TEXT_PLACEHOLDER) + 28),
+            available_width,
+        )
         origin_x = min(max(local_point.x(), 4), max(4, self._selection_rect.width() - min_width - 4))
         origin_y = min(max(local_point.y(), 4), max(4, self._selection_rect.height() - editor_height - 4))
         self._text_editor_origin = QPoint(origin_x, origin_y)
@@ -476,9 +559,13 @@ class OverlayWindow(QWidget):
             return
 
         font_metrics = self._text_editor.fontMetrics()
-        base_width = font_metrics.horizontalAdvance(self._text_editor.text() or self._text_editor.placeholderText() or "输入文字") + 28
+        content = self._text_editor.text() or self._text_editor.placeholderText() or self._TEXT_PLACEHOLDER
+        base_width = font_metrics.horizontalAdvance(content) + 28
         available_width = max(48, self._selection_rect.width() - 8)
-        min_width = min(max(120, font_metrics.horizontalAdvance("输入文字") + 28), available_width)
+        min_width = min(
+            max(120, font_metrics.horizontalAdvance(self._TEXT_PLACEHOLDER) + 28),
+            available_width,
+        )
         max_width = max(min_width, self._selection_rect.width() - self._text_editor_origin.x() - 4)
         width = min(max(base_width, min_width), max_width)
         height = self._text_editor.sizeHint().height()
@@ -533,11 +620,13 @@ class OverlayWindow(QWidget):
         )
 
     def _paint_annotations(self, painter: QPainter) -> None:
-        pen = QPen(QColor(239, 68, 68), 3)
+        pen = QPen(self._ANNOTATION_COLOR, 2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
 
         for rect in self._rects:
-            painter.drawRect(rect)
+            painter.drawRoundedRect(rect, 2, 2)
 
         for arrow in self._arrows:
             self._draw_arrow(painter, arrow.start, arrow.end)
@@ -548,20 +637,32 @@ class OverlayWindow(QWidget):
             else:
                 preview_rect = self._current_annotation_rect()
                 if not preview_rect.isNull():
-                    painter.drawRect(preview_rect)
+                    painter.drawRoundedRect(preview_rect, 2, 2)
 
         for item in self._texts:
-            text_rect = painter.fontMetrics().boundingRect(item.text).adjusted(-8, -6, 8, 6)
-            text_rect.moveTopLeft(item.position)
-            painter.fillRect(text_rect, QColor(239, 68, 68, 220))
-            painter.setPen(QColor(255, 255, 255))
-            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, item.text)
-            painter.setPen(pen)
+            self._paint_text_annotation(painter, item, pen)
+
+    def _paint_text_annotation(
+        self,
+        painter: QPainter,
+        item: TextAnnotation,
+        default_pen: QPen,
+    ) -> None:
+        painter.save()
+        text_rect = painter.fontMetrics().boundingRect(item.text).adjusted(-8, -5, 8, 5)
+        text_rect.moveTopLeft(item.position)
+        painter.setPen(QPen(self._ANNOTATION_COLOR, 1))
+        painter.setBrush(QColor(255, 255, 255, 220))
+        painter.drawRoundedRect(text_rect, 6, 6)
+        painter.setPen(self._ANNOTATION_COLOR)
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, item.text)
+        painter.restore()
+        painter.setPen(default_pen)
 
     def _draw_arrow(self, painter: QPainter, start: QPoint, end: QPoint) -> None:
         painter.drawLine(start, end)
         angle = atan2(end.y() - start.y(), end.x() - start.x())
-        arrow_size = 14
+        arrow_size = 12
         left = QPoint(
             int(end.x() - arrow_size * cos(angle - 0.45)),
             int(end.y() - arrow_size * sin(angle - 0.45)),
@@ -570,6 +671,8 @@ class OverlayWindow(QWidget):
             int(end.x() - arrow_size * cos(angle + 0.45)),
             int(end.y() - arrow_size * sin(angle + 0.45)),
         )
-        painter.setBrush(QColor(239, 68, 68))
+        painter.save()
+        painter.setBrush(self._ANNOTATION_COLOR)
         painter.drawPolygon(QPolygon([end, left, right]))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.restore()
+
