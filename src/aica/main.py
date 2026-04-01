@@ -64,7 +64,7 @@ def main() -> None:
     config_mgr = ConfigManager()
     prompt_mgr = PromptManager()
     hotkey_mgr = HotkeyManager()
-    overlays = [OverlayWindow(screen) for screen in app.screens()]
+    overlays: list[OverlayWindow] = []
     toolbar = FloatingToolbar()
 
     toolbar.set_scenarios(prompt_mgr.list_scenarios())
@@ -78,9 +78,22 @@ def main() -> None:
     feedback_workers: list[FeedbackOptimizeWorker] = []
     capture_locked = False
 
+    def _rebuild_overlays() -> None:
+        nonlocal overlays
+        for current_overlay in overlays:
+            current_overlay.hide()
+            current_overlay.deleteLater()
+
+        overlays = [OverlayWindow(screen) for screen in app.screens()]
+        for current_overlay in overlays:
+            current_overlay.selection_complete.connect(_on_selection_complete)
+            current_overlay.selection_changed.connect(_on_selection_changed)
+            current_overlay.cancelled.connect(_on_cancel)
+
     def _show_overlays() -> None:
         nonlocal active_overlay
         active_overlay = None
+        _rebuild_overlays()
         toolbar.attach_to_overlay(None)
         toolbar.set_edit_mode("move")
         for current_overlay in overlays:
@@ -418,10 +431,6 @@ def main() -> None:
             toolbar.set_current_scenario(scenario_name)
 
     hotkey_mgr.hotkey_triggered.connect(_on_hotkey)
-    for current_overlay in overlays:
-        current_overlay.selection_complete.connect(_on_selection_complete)
-        current_overlay.selection_changed.connect(_on_selection_changed)
-        current_overlay.cancelled.connect(_on_cancel)
     toolbar.summarize_clicked.connect(_on_summarize)
     toolbar.continue_capture_clicked.connect(_on_continue_capture)
     toolbar.copy_clicked.connect(_on_copy_capture)

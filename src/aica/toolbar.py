@@ -71,8 +71,8 @@ class FloatingToolbar(QWidget):
 
         self._scenario_combo = QComboBox()
         self._scenario_combo.setObjectName("scenarioCombo")
-        self._scenario_combo.setMinimumWidth(118)
-        self._scenario_combo.setMaximumWidth(136)
+        self._scenario_combo.setMinimumWidth(110)
+        self._scenario_combo.setMaximumWidth(126)
         self._scenario_combo.currentTextChanged.connect(self._on_scenario_changed)
         self._scenario_combo.setToolTip("选择分析场景")
         surface_layout.addWidget(self._scenario_combo)
@@ -107,14 +107,16 @@ class FloatingToolbar(QWidget):
 
         surface_layout.addWidget(self._create_separator())
 
-        self._btn_copy = QPushButton("复制")
-        self._btn_copy.setObjectName("ghostButton")
+        self._btn_copy = QPushButton("⧉")
+        self._btn_copy.setObjectName("iconGhostButton")
+        self._btn_copy.setAccessibleName("复制")
         self._btn_copy.setToolTip("复制当前截图到剪贴板")
         self._btn_copy.clicked.connect(self.copy_clicked)
         surface_layout.addWidget(self._btn_copy)
 
-        self._btn_undo = QPushButton("撤销")
-        self._btn_undo.setObjectName("ghostButton")
+        self._btn_undo = QPushButton("↶")
+        self._btn_undo.setObjectName("iconGhostButton")
+        self._btn_undo.setAccessibleName("撤销")
         self._btn_undo.setToolTip("撤销上一步标注")
         self._btn_undo.clicked.connect(self.undo_clicked)
         surface_layout.addWidget(self._btn_undo)
@@ -125,8 +127,9 @@ class FloatingToolbar(QWidget):
         self._btn_clear.clicked.connect(self.clear_annotations_clicked)
         surface_layout.addWidget(self._btn_clear)
 
-        self._btn_cancel = QPushButton("取消")
-        self._btn_cancel.setObjectName("ghostButton")
+        self._btn_cancel = QPushButton("×")
+        self._btn_cancel.setObjectName("iconGhostButton")
+        self._btn_cancel.setAccessibleName("取消")
         self._btn_cancel.setToolTip("退出当前截图")
         self._btn_cancel.clicked.connect(self.cancel_clicked)
         surface_layout.addWidget(self._btn_cancel)
@@ -179,7 +182,7 @@ class FloatingToolbar(QWidget):
                 color: #111827;
                 border: 1px solid #e5e7eb;
                 border-radius: 7px;
-                padding: 4px 24px 4px 8px;
+                padding: 4px 22px 4px 8px;
                 font-size: 11px;
                 min-height: 18px;
             }
@@ -192,17 +195,8 @@ class FloatingToolbar(QWidget):
             QComboBox#scenarioCombo::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
-                width: 20px;
+                width: 18px;
                 border: none;
-            }
-            QComboBox#scenarioCombo::down-arrow {
-                image: none;
-                width: 0;
-                height: 0;
-                border-left: 4px solid transparent;
-                border-right: 4px solid transparent;
-                border-top: 5px solid rgba(17, 24, 39, 0.72);
-                margin-right: 7px;
             }
             QComboBox QAbstractItemView {
                 background-color: rgba(255, 255, 255, 248);
@@ -278,6 +272,27 @@ class FloatingToolbar(QWidget):
             }
             QPushButton#ghostButton:pressed {
                 background-color: rgba(17, 24, 39, 0.08);
+            }
+            QPushButton#iconGhostButton {
+                color: #475467;
+                background-color: transparent;
+                border: 1px solid transparent;
+                min-width: 28px;
+                max-width: 28px;
+                min-height: 28px;
+                max-height: 28px;
+                padding: 0;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            QPushButton#iconGhostButton:hover {
+                color: #111827;
+                background-color: rgba(17, 24, 39, 0.04);
+                border: 1px solid #e5e7eb;
+            }
+            QPushButton#iconGhostButton:pressed {
+                background-color: rgba(17, 24, 39, 0.08);
+                border: 1px solid #d0d5dd;
             }
             QPushButton:disabled {
                 color: rgba(107, 114, 128, 0.5);

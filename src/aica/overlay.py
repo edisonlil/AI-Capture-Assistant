@@ -5,7 +5,7 @@ from math import atan2, cos, sin
 
 from PyQt6.QtCore import QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap, QPolygon, QScreen
-from PyQt6.QtWidgets import QLineEdit, QWidget
+from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
 
 
 def normalize_rect(p1: QPoint, p2: QPoint) -> QRect:
@@ -74,7 +74,7 @@ class OverlayWindow(QWidget):
 
     def __init__(self, screen: QScreen, parent=None):
         super().__init__(parent)
-        self._screen = screen
+        self._screen_key = self._make_screen_key(screen)
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -122,15 +122,50 @@ class OverlayWindow(QWidget):
         self._text_editor.editingFinished.connect(self._on_text_editor_editing_finished)
         self._text_editor.textChanged.connect(self._resize_text_editor)
 
+    @staticmethod
+    def _make_screen_key(screen: QScreen) -> str:
+        geometry = screen.geometry()
+        return (
+            f"{screen.name()}|{geometry.x()}|{geometry.y()}|"
+            f"{geometry.width()}|{geometry.height()}"
+        )
+
+    def _resolve_screen(self) -> QScreen | None:
+        screens = QApplication.screens()
+        if not screens:
+            return None
+
+        for screen in screens:
+            if self._make_screen_key(screen) == self._screen_key:
+                return screen
+
+        target_name = self._screen_key.split("|", 1)[0]
+        for screen in screens:
+            if screen.name() == target_name:
+                self._screen_key = self._make_screen_key(screen)
+                return screen
+
+        fallback = QApplication.primaryScreen()
+        if fallback is not None:
+            self._screen_key = self._make_screen_key(fallback)
+        return fallback
+
     def screen_geometry(self) -> QRect:
-        return self._screen.geometry()
+        screen = self._resolve_screen()
+        if screen is None:
+            return QRect()
+        return screen.geometry()
 
     def show_overlay(self) -> None:
+        screen = self._resolve_screen()
+        if screen is None:
+            return
+
         self.hide()
         self.setWindowState(Qt.WindowState.WindowNoState)
-        self._bg_pixmap = self._screen.grabWindow(0)
+        self._bg_pixmap = screen.grabWindow(0)
         self._reset_editor_state()
-        self.setGeometry(self._screen.geometry())
+        self.setGeometry(screen.geometry())
 
         self.show()
         self.raise_()
@@ -675,4 +710,3 @@ class OverlayWindow(QWidget):
         painter.setBrush(self._ANNOTATION_COLOR)
         painter.drawPolygon(QPolygon([end, left, right]))
         painter.restore()
-
