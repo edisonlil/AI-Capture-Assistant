@@ -1,7 +1,7 @@
 """Unit tests for overlay geometry helpers."""
 from PyQt6.QtCore import QPoint, QRect
 
-from src.aica.overlay import normalize_rect, translate_rect_within_bounds
+from src.aica.overlay import normalize_rect, resize_rect_within_bounds, translate_rect_within_bounds
 
 
 class TestNormalizeRect:
@@ -79,3 +79,37 @@ class TestTranslateRectWithinBounds:
         moved = translate_rect_within_bounds(rect, QPoint(100, 80), bounds)
 
         assert moved == QRect(300, 220, 100, 80)
+
+
+class TestResizeRectWithinBounds:
+    def test_expands_from_top_left_when_space_is_available(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(100, 80, 120, 90)
+
+        resized = resize_rect_within_bounds(rect, "top_left", QPoint(60, 40), bounds, min_size=5)
+
+        assert resized == QRect(60, 40, 160, 130)
+
+    def test_keeps_same_size_when_bottom_right_handle_is_not_moved(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(50, 60, 100, 80)
+
+        resized = resize_rect_within_bounds(rect, "bottom_right", QPoint(149, 139), bounds, min_size=5)
+
+        assert resized == rect
+
+    def test_clamps_resize_to_bounds(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(50, 60, 100, 80)
+
+        resized = resize_rect_within_bounds(rect, "bottom_right", QPoint(500, 500), bounds, min_size=5)
+
+        assert resized == QRect(50, 60, 350, 240)
+
+    def test_clamps_resize_to_min_size(self):
+        bounds = QRect(0, 0, 400, 300)
+        rect = QRect(100, 80, 120, 90)
+
+        resized = resize_rect_within_bounds(rect, "top_left", QPoint(300, 200), bounds, min_size=5)
+
+        assert resized == QRect(215, 165, 5, 5)

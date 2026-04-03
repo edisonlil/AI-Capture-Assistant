@@ -27,6 +27,45 @@ def translate_rect_within_bounds(rect: QRect, delta: QPoint, bounds: QRect) -> Q
     return QRect(x, y, rect.width(), rect.height())
 
 
+def resize_rect_within_bounds(
+    rect: QRect,
+    handle: str,
+    point: QPoint,
+    bounds: QRect,
+    min_size: int = 1,
+) -> QRect:
+    """Resize a QRect from one corner while keeping it inside bounds."""
+    min_size = max(1, min_size)
+    left = rect.left()
+    top = rect.top()
+    right = rect.left() + rect.width()
+    bottom = rect.top() + rect.height()
+    bounds_left = bounds.left()
+    bounds_top = bounds.top()
+    bounds_right = bounds.left() + bounds.width()
+    bounds_bottom = bounds.top() + bounds.height()
+    drag_x = point.x() + (1 if handle in {"top_right", "bottom_right"} else 0)
+    drag_y = point.y() + (1 if handle in {"bottom_left", "bottom_right"} else 0)
+
+    if handle == "top_left":
+        new_left = min(max(drag_x, bounds_left), right - min_size)
+        new_top = min(max(drag_y, bounds_top), bottom - min_size)
+        return QRect(new_left, new_top, right - new_left, bottom - new_top)
+    if handle == "top_right":
+        new_right = min(max(drag_x, left + min_size), bounds_right)
+        new_top = min(max(drag_y, bounds_top), bottom - min_size)
+        return QRect(left, new_top, new_right - left, bottom - new_top)
+    if handle == "bottom_left":
+        new_left = min(max(drag_x, bounds_left), right - min_size)
+        new_bottom = min(max(drag_y, top + min_size), bounds_bottom)
+        return QRect(new_left, top, right - new_left, new_bottom - top)
+    if handle == "bottom_right":
+        new_right = min(max(drag_x, left + min_size), bounds_right)
+        new_bottom = min(max(drag_y, top + min_size), bounds_bottom)
+        return QRect(left, top, new_right - left, new_bottom - top)
+    return QRect(rect)
+
+
 @dataclass
 class TextAnnotation:
     position: QPoint
@@ -71,6 +110,12 @@ class OverlayWindow(QWidget):
     _ANNOTATION_COLOR = QColor(255, 77, 79)
     _HANDLE_FILL_COLOR = QColor(255, 255, 255, 244)
     _HANDLE_SIZE = 8
+    _HANDLE_CURSORS = {
+        "top_left": Qt.CursorShape.SizeBDiagCursor,
+        "top_right": Qt.CursorShape.SizeFDiagCursor,
+        "bottom_left": Qt.CursorShape.SizeFDiagCursor,
+        "bottom_right": Qt.CursorShape.SizeBDiagCursor,
+    }
 
     def __init__(self, screen: QScreen, parent=None):
         super().__init__(parent)
@@ -94,6 +139,8 @@ class OverlayWindow(QWidget):
         self._edit_mode = "move"
         self._move_start: QPoint | None = None
         self._move_origin_rect: QRect | None = None
+        self._resize_handle: str | None = None
+        self._resize_origin_rect: QRect | None = None
         self._rects: list[QRect] = []
         self._texts: list[TextAnnotation] = []
         self._arrows: list[ArrowAnnotation] = []
@@ -204,6 +251,8 @@ class OverlayWindow(QWidget):
         self._drag_mode = None
         self._move_start = None
         self._move_origin_rect = None
+        self._resize_handle = None
+        self._resize_origin_rect = None
         self._edit_mode = "move"
         self._update_hover_cursor()
         self.update()
@@ -241,6 +290,8 @@ class OverlayWindow(QWidget):
         self._end = None
         self._dragging = False
         self._drag_mode = None
+        self._resize_handle = None
+        self._resize_origin_rect = None
         self.update()
 
     def current_global_selection(self) -> QRect | None:
@@ -276,6 +327,8 @@ class OverlayWindow(QWidget):
         self._edit_mode = "move"
         self._move_start = None
         self._move_origin_rect = None
+        self._resize_handle = None
+        self._resize_origin_rect = None
         self._rects.clear()
         self._texts.clear()
         self._arrows.clear()
@@ -326,7 +379,10 @@ class OverlayWindow(QWidget):
             return
 
         local_pos = self.mapFromGlobal(QCursor.pos())
-        if self._selection_rect and self._selection_rect.contains(local_pos):
+        handle = self._selection_handle_at(local_pos)
+        if handle is not None:
+            cursor = self._HANDLE_CURSORS[handle]
+        elif self._selection_rect and self._selection_rect.contains(local_pos):
             if self._edit_mode == "move":
                 cursor = Qt.CursorShape.OpenHandCursor
             elif self._edit_mode == "text":
@@ -407,29 +463,45 @@ class OverlayWindow(QWidget):
         painter.restore()
 
     def _paint_selection_handles(self, painter: QPainter, rect: QRect) -> None:
-        if rect.width() < self._HANDLE_SIZE * 2 or rect.height() < self._HANDLE_SIZE * 2:
-            return
-
         handle_pen = QPen(self._SELECTION_COLOR, 1)
         painter.save()
         painter.setPen(handle_pen)
         painter.setBrush(self._HANDLE_FILL_COLOR)
+        for handle_rect in self._selection_handle_rects(rect).values():
+            painter.drawRoundedRect(handle_rect, 3, 3)
+        painter.restore()
+
+    def _selection_handle_rects(self, rect: QRect | None = None) -> dict[str, QRect]:
+        if rect is None:
+            rect = self._selection_rect
+        if rect is None:
+            return {}
+
         half = self._HANDLE_SIZE // 2
-        corners = (
-            QPoint(rect.left(), rect.top()),
-            QPoint(rect.right(), rect.top()),
-            QPoint(rect.left(), rect.bottom()),
-            QPoint(rect.right(), rect.bottom()),
-        )
-        for point in corners:
-            handle_rect = QRect(
+        points = {
+            "top_left": QPoint(rect.left(), rect.top()),
+            "top_right": QPoint(rect.right(), rect.top()),
+            "bottom_left": QPoint(rect.left(), rect.bottom()),
+            "bottom_right": QPoint(rect.right(), rect.bottom()),
+        }
+        return {
+            name: QRect(
                 point.x() - half,
                 point.y() - half,
                 self._HANDLE_SIZE,
                 self._HANDLE_SIZE,
             )
-            painter.drawRoundedRect(handle_rect, 3, 3)
-        painter.restore()
+            for name, point in points.items()
+        }
+
+    def _selection_handle_at(self, point: QPoint) -> str | None:
+        if self._selection_rect is None:
+            return None
+
+        for name, handle_rect in self._selection_handle_rects(self._selection_rect).items():
+            if handle_rect.contains(point):
+                return name
+        return None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
@@ -441,6 +513,19 @@ class OverlayWindow(QWidget):
             self._end = event.pos()
             self._dragging = True
             self._drag_mode = "select"
+            event.accept()
+            return
+
+        handle = self._selection_handle_at(event.pos())
+        if handle is not None:
+            self._commit_pending_text_annotation()
+            self._dragging = True
+            self._drag_mode = "resize"
+            self._move_start = None
+            self._move_origin_rect = None
+            self._resize_handle = handle
+            self._resize_origin_rect = QRect(self._selection_rect)
+            self.setCursor(QCursor(self._HANDLE_CURSORS[handle]))
             event.accept()
             return
 
@@ -458,12 +543,16 @@ class OverlayWindow(QWidget):
             self._drag_mode = "move"
             self._move_start = event.pos()
             self._move_origin_rect = QRect(self._selection_rect)
+            self._resize_handle = None
+            self._resize_origin_rect = None
             self.setCursor(QCursor(Qt.CursorShape.ClosedHandCursor))
         else:
             local_point = self._selection_local_point(event.pos())
             self._drag_mode = "annotate"
             self._start = local_point
             self._end = local_point
+            self._resize_handle = None
+            self._resize_origin_rect = None
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
@@ -483,6 +572,24 @@ class OverlayWindow(QWidget):
                 moved = translate_rect_within_bounds(self._move_origin_rect, delta, self.rect())
                 if moved != self._selection_rect:
                     self._selection_rect = moved
+                    global_rect = self.current_global_selection()
+                    if global_rect is not None:
+                        self.selection_changed.emit(global_rect)
+                    self.update()
+            event.accept()
+            return
+
+        if self._dragging and self._drag_mode == "resize":
+            if self._selection_rect is not None and self._resize_handle and self._resize_origin_rect is not None:
+                resized = resize_rect_within_bounds(
+                    self._resize_origin_rect,
+                    self._resize_handle,
+                    event.pos(),
+                    self.rect(),
+                    self._MIN_SELECTION_PX,
+                )
+                if resized != self._selection_rect:
+                    self._selection_rect = resized
                     global_rect = self.current_global_selection()
                     if global_rect is not None:
                         self.selection_changed.emit(global_rect)
@@ -522,6 +629,15 @@ class OverlayWindow(QWidget):
             self._drag_mode = None
             self._move_start = None
             self._move_origin_rect = None
+            self._update_hover_cursor()
+            self.update()
+            event.accept()
+            return
+
+        if self._drag_mode == "resize":
+            self._drag_mode = None
+            self._resize_handle = None
+            self._resize_origin_rect = None
             self._update_hover_cursor()
             self.update()
             event.accept()
