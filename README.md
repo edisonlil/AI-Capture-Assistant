@@ -19,7 +19,7 @@
 ## 运行环境
 
 - Windows 10 或更高版本
-- Python 3.10+
+- Python 3.12
 - 可访问兼容 OpenAI Chat Completions 的视觉模型接口
 
 ## 安装
